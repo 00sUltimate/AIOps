@@ -1,0 +1,7 @@
+region = "ap-northeast-2"
+name   = "aiops"
+
+tags = {
+  Project = "aiops"
+  Owner   = "CHANGE-ME"
+}

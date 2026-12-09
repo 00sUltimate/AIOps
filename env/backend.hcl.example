@@ -1,0 +1,5 @@
+bucket         = "CHANGE-ME-state-bucket"
+key            = "aiops/terraform.tfstate"
+region         = "ap-northeast-2"
+dynamodb_table = "aiops-tfstate-lock"
+encrypt        = true
