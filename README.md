@@ -6,9 +6,8 @@
 
 ```
 bootstrap/            state 용 S3 버킷 + DynamoDB lock 테이블 (로컬 state, 최초 1회)
-backend.tf            루트 모듈의 S3 backend 부분 설정
-backend.hcl.example   backend 값 예시
-main.tf ...           루트 모듈 (단일, 환경 디렉토리 · workspace 없음)
+env/                  배포 시 실행하는 루트 모듈 + 배포 값 예시 (backend.hcl · tfvars)
+                      환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
 modules/common        공용 Security Group · IAM role/policy
 modules/network       VPC · subnet · NAT
 modules/compute       EKS/EC2(GPU) 노드
@@ -29,8 +28,9 @@ Terraform 버전은 `.terraform-version` 을 따른다.
    terraform apply -var state_bucket_name=<전역 유일한 버킷 이름>
    ```
    출력된 버킷 · lock 테이블 이름을 확인한다.
-2. 루트 모듈
+2. 루트 모듈 (`env/`)
    ```
+   cd env
    cp backend.hcl.example backend.hcl        # 값을 bootstrap 출력으로 수정
    cp terraform.tfvars.example terraform.tfvars
    terraform init -backend-config=backend.hcl
@@ -42,7 +42,8 @@ Terraform 버전은 `.terraform-version` 을 따른다.
 ## 검증
 
 ```
-terraform fmt -check -recursive
-terraform init -backend=false && terraform validate
+terraform fmt -check -recursive          # 저장소 루트에서
+(cd env && terraform init -backend=false && terraform validate)
+(cd bootstrap && terraform init -backend=false && terraform validate)
 pre-commit run -a
 ```

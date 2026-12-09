@@ -18,7 +18,8 @@ jobs:
           terraform_version: 1.9.8
       - run: terraform fmt -check -recursive
       # 자격증명이 없으므로 plan · apply 는 돌리지 않는다
-      - name: validate (root)
+      - name: validate (env)
+        working-directory: env
         run: |
           terraform init -backend=false
           terraform validate
