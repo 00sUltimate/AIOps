@@ -15,7 +15,7 @@ modules/storage       S3 · EFS (모델 · 데이터)
 modules/observability Prometheus · Grafana
 ```
 
-`network` 모듈은 구현되어 있으며 나머지 하위 모듈은 골격 상태다.
+`network`와 `common` 모듈은 구현되어 있으며 나머지 하위 모듈은 골격 상태다.
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
 
@@ -80,7 +80,23 @@ VPC의 기본 주소 범위는 `10.42.0.0/16`이다. 두 가용 영역(AZ)에 �
 
 EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 두 app 서브넷의 외부 연결이 영향을 받는다.
 
-배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 인터넷 기본 경로가 없는지 확인한다. VPC 내부에서 어떤 계층끼리 통신할지는 Common 단계에서 Security Group으로 설정한다.
+배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 인터넷 기본 경로가 없는지 확인한다.
+
+## 공통 보안과 관리 접속
+
+`common`은 `network`에서 받아온 VPC에 ALB, WAS, PgBouncer, PostgreSQL의 보안 그룹을 만든다. 내부 연결은 양쪽 보안 그룹에 같은 포트로 허용하며, 상대를 IP 대신 보안 그룹 ID로 지정한다. 확장 AZ의 앱에도 같은 WAS 보안 그룹을 붙일 수 있다.
+
+| 연결 | 허용하는 TCP 포트 |
+| --- | --- |
+| 인터넷 → ALB | `80`, `443` |
+| ALB → WAS | `app_port`, 기본 `8080` |
+| WAS → PgBouncer | `6432` |
+| PgBouncer → PostgreSQL | `5432` |
+| WAS → 외부 웹 | `80`, `443` |
+
+`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 연결은 PgBouncer의 PostgreSQL 연결만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다. 데이터 서브넷은 VPC 내부 경로를 유지한다.
+
+`terraform -chdir=env output common`으로 보안 그룹 ID와 앱 EC2에 붙일 Instance Profile 이름을 확인할 수 있다. 이 프로필에 연결된 역할은 앱 EC2의 SSM Agent에 Systems Manager 관리 권한을 제공한다. 실제 Session Manager 접속에는 SSM Agent, AWS의 Systems Manager 엔드포인트까지 나가는 HTTPS 경로, 팀원의 세션 시작 권한이 필요하다. data private의 관리 접속은 데이터 계층을 구현할 때 정한다.
 
 ## 검증
 
