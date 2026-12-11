@@ -18,3 +18,13 @@ output "common" {
     app_instance_profile_name = module.common.app_instance_profile_name
   }
 }
+
+output "compute" {
+  description = "ECR repository and ECS runtime endpoints"
+  value = {
+    repository_url     = module.compute.repository_url
+    alb_dns_name       = module.compute.alb_dns_name
+    cluster_name       = module.compute.cluster_name
+    scale_out_asg_name = module.compute.scale_out_asg_name
+  }
+}

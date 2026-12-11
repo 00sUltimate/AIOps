@@ -8,6 +8,8 @@ network_vpc_cidr = "10.42.0.0/16"
 # network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
 
 app_port = 8080
+# 첫 배포에서는 null을 유지하고 이미지를 올린 뒤 태그를 입력한다.
+app_image_tag = null
 
 tags = {
   Project   = "aiops"

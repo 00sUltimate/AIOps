@@ -46,3 +46,9 @@ variable "app_port" {
   default     = 8080
   nullable    = false
 }
+
+variable "app_image_tag" {
+  type        = string
+  description = "Image tag already pushed to the WAS ECR repository. Null leaves the compute runtime disabled."
+  default     = null
+}
