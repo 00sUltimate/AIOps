@@ -45,10 +45,12 @@ resource "aws_ecs_service" "app" {
   launch_type                       = "EC2"
   desired_count                     = 1
   health_check_grace_period_seconds = 60
+  wait_for_steady_state             = true
 
   network_configuration {
-    subnets         = [var.primary_app_subnet_id, var.scale_out_app_subnet_id]
-    security_groups = [var.app_security_group_id]
+    subnets          = [var.primary_app_subnet_id, var.scale_out_app_subnet_id]
+    security_groups  = [var.app_security_group_id]
+    assign_public_ip = false
   }
 
   load_balancer {
