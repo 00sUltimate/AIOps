@@ -14,6 +14,7 @@ output "network" {
 output "common" {
   description = "Shared security configuration for the AIOps environment"
   value = {
-    security_group_ids = module.common.security_group_ids
+    security_group_ids        = module.common.security_group_ids
+    app_instance_profile_name = module.common.app_instance_profile_name
   }
 }

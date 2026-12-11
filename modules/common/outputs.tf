@@ -9,3 +9,10 @@ output "security_group_ids" {
     aws_vpc_security_group_egress_rule.app_web,
   ]
 }
+
+output "app_instance_profile_name" {
+  description = "EC2 instance profile for accessing the app hosts through Systems Manager"
+  value       = aws_iam_instance_profile.app_ssm.name
+
+  depends_on = [aws_iam_role_policy_attachment.app_ssm]
+}
