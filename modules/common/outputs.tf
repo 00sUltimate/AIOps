@@ -16,3 +16,8 @@ output "app_instance_profile_name" {
 
   depends_on = [aws_iam_role_policy_attachment.app_ssm]
 }
+
+output "app_instance_role_name" {
+  description = "IAM role used by the app EC2 instance profile"
+  value       = aws_iam_role.app_ssm.name
+}

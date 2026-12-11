@@ -1,0 +1,70 @@
+resource "aws_ecs_cluster" "app" {
+  count = local.deploy_app ? 1 : 0
+
+  name = "${var.name}-was"
+  tags = var.tags
+}
+
+resource "aws_ecs_task_definition" "app" {
+  count = local.deploy_app ? 1 : 0
+
+  family                   = "${var.name}-was"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["EC2"]
+  cpu                      = "256"
+  memory                   = "256"
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+
+  container_definitions = jsonencode([{
+    name      = "was"
+    image     = "${aws_ecr_repository.app.repository_url}@${data.aws_ecr_image.app[0].image_digest}"
+    essential = true
+    environment = [{
+      name  = "PORT"
+      value = tostring(var.app_port)
+    }]
+    portMappings = [{
+      containerPort = var.app_port
+      protocol      = "tcp"
+    }]
+  }])
+
+  tags = var.tags
+}
+
+resource "aws_ecs_service" "app" {
+  count = local.deploy_app ? 1 : 0
+
+  name                              = "${var.name}-was"
+  cluster                           = aws_ecs_cluster.app[0].arn
+  task_definition                   = aws_ecs_task_definition.app[0].arn
+  launch_type                       = "EC2"
+  desired_count                     = 1
+  health_check_grace_period_seconds = 60
+  wait_for_steady_state             = true
+
+  network_configuration {
+    subnets          = [var.primary_app_subnet_id, var.scale_out_app_subnet_id]
+    security_groups  = [var.app_security_group_id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.app[0].arn
+    container_name   = "was"
+    container_port   = var.app_port
+  }
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  tags = var.tags
+
+  depends_on = [aws_lb_listener.http, aws_autoscaling_group.ecs]
+}
