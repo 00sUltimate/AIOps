@@ -52,3 +52,10 @@ variable "app_image_tag" {
   description = "Image tag already pushed to the WAS ECR repository. Null leaves the compute runtime disabled."
   default     = null
 }
+
+variable "observability_enabled" {
+  type        = bool
+  description = "Deploy WAS monitoring after the Compute runtime is enabled"
+  default     = false
+  nullable    = false
+}

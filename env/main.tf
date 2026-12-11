@@ -34,8 +34,12 @@ module "storage" {
 module "observability" {
   source = "../modules/observability"
 
-  name = var.name
-  tags = var.tags
+  name          = var.name
+  tags          = var.tags
+  enabled       = var.observability_enabled
+  vpc_id        = module.network.vpc_id
+  app_subnet_id = module.network.primary.app_subnet_id
+  alb_dns_name  = module.compute.alb_dns_name
 }
 
 module "common" {

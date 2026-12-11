@@ -11,6 +11,9 @@ app_port = 8080
 # 첫 배포에서는 null을 유지하고 이미지를 올린 뒤 태그를 입력한다.
 app_image_tag = null
 
+# Compute의 WAS가 준비된 뒤 모니터링을 켠다.
+observability_enabled = false
+
 tags = {
   Project   = "aiops"
   Owner     = "CHANGE-ME"
