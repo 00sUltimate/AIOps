@@ -1,0 +1,69 @@
+# AIOps 현재 파일 구조
+
+현재 공유 코드와 설정 파일 기준의 구조입니다. `.git/`, `.terraform/`, 로컬 상태 파일 및 개인 배포 설정은 생략했습니다.
+
+```text
+AIOps/
+├── .github/
+│   ├── workflows/
+│   │   └── terraform.yml          # Terraform 포맷·구문 검증 CI
+│   └── pull_request_template.md   # PR 작성 양식
+├── bootstrap/                    # Terraform 상태 저장소 생성
+│   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
+│   ├── main.tf                    # 상태용 S3 버킷·DynamoDB 잠금 테이블
+│   ├── outputs.tf                 # 생성한 버킷·테이블 이름 출력
+│   ├── providers.tf               # AWS 리전·기본 태그 설정
+│   ├── terraform.tfvars.example   # 상태 버킷·잠금 테이블 입력 예시
+│   ├── variables.tf               # 버킷 이름·리전·잠금 테이블·태그 입력
+│   └── versions.tf                # Terraform·Provider 버전 제약
+├── env/                          # 실제 인프라 배포의 루트 모듈
+│   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
+│   ├── backend.hcl.example        # S3 상태 저장 위치·잠금 설정 예시
+│   ├── backend.tf                 # Terraform S3 backend 선언
+│   ├── main.tf                    # 하위 모듈 호출·연결
+│   ├── outputs.tf                 # VPC와 AZ별 서브넷 ID 출력
+│   ├── providers.tf               # AWS 리전·기본 태그 설정
+│   ├── terraform.tfvars.example   # 실제 배포 입력값 예시
+│   ├── tests/
+│   │   └── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
+│   ├── variables.tf               # AWS 계정·리전·네트워크 입력
+│   └── versions.tf                # Terraform·Provider 버전 제약
+├── modules/                      # 기능별 하위 모듈
+│   ├── common/                    # 공통 Security Group·IAM 예정
+│   │   ├── main.tf
+│   │   ├── outputs.tf
+│   │   ├── variables.tf
+│   │   └── versions.tf
+│   ├── compute/                   # 연산 리소스 예정
+│   │   ├── main.tf
+│   │   ├── outputs.tf
+│   │   ├── variables.tf
+│   │   └── versions.tf
+│   ├── network/                   # VPC·서브넷·NAT·라우팅
+│   │   ├── main.tf
+│   │   ├── nat-user-data.sh
+│   │   ├── nat.tf
+│   │   ├── outputs.tf
+│   │   ├── subnets.tf
+│   │   ├── variables.tf
+│   │   └── versions.tf
+│   ├── observability/             # Prometheus·Grafana 예정
+│   │   ├── main.tf
+│   │   ├── outputs.tf
+│   │   ├── variables.tf
+│   │   └── versions.tf
+│   └── storage/                   # 현재 설명은 모델·데이터용 S3·EFS
+│       ├── main.tf
+│       ├── outputs.tf
+│       ├── variables.tf
+│       └── versions.tf
+├── .gitignore                    # 상태 파일·실제 tfvars 등 Git 제외
+├── .pre-commit-config.yaml       # 커밋 전 fmt·validate·TFLint 설정
+├── .terraform-version            # Terraform 사용 버전: 1.9.8
+├── .tflint.hcl                   # AWS Terraform 린트 설정
+├── DEVELOPMENT_CHECKLIST.md      # 단계별 구현 및 배포 확인 항목
+├── README.md                     # 저장소 개요·사용법
+└── STRUCTURE.md                  # 현재 파일 구조 설명
+```
+
+`bootstrap/`은 상태 저장소를, `modules/network/`는 VPC와 서브넷 및 외부 연결을 정의합니다. `env/main.tf`는 네트워크 입력값을 전달하고 `env/outputs.tf`는 생성 결과를 노출합니다. 이후 `common`과 `compute` 등은 네트워크 모듈에서 필요한 ID를 참조합니다.
