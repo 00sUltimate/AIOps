@@ -11,6 +11,10 @@ app_port = 8080
 # 첫 배포에서는 null을 유지하고 이미지를 올린 뒤 태그를 입력한다.
 app_image_tag = null
 
+# PostgreSQL과 PgBouncer용 AMI를 각각 준비한 뒤 지정한다.
+storage_ami_ids               = null
+postgres_data_volume_size_gib = 20
+
 tags = {
   Project   = "aiops"
   Owner     = "CHANGE-ME"

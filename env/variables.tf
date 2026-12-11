@@ -52,3 +52,19 @@ variable "app_image_tag" {
   description = "Image tag already pushed to the WAS ECR repository. Null leaves the compute runtime disabled."
   default     = null
 }
+
+variable "storage_ami_ids" {
+  type = object({
+    postgres  = string
+    pgbouncer = string
+  })
+  description = "Prepared AMIs for the data hosts. Null skips data host and volume creation."
+  default     = null
+}
+
+variable "postgres_data_volume_size_gib" {
+  type        = number
+  description = "Size of the persistent PostgreSQL data volume in GiB"
+  default     = 20
+  nullable    = false
+}
