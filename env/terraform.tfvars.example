@@ -1,7 +1,14 @@
-region = "ap-northeast-2"
-name   = "aiops"
+# backend.hcl의 allowed_account_ids와 같은 프로젝트 AWS 계정 ID를 넣는다.
+aws_account_id = "CHANGE-ME"
+region         = "ap-northeast-2"
+name           = "aiops"
+
+network_vpc_cidr = "10.42.0.0/16"
+# 고정할 경우 배포 리전의 AZ ID 두 개를 지정한다.
+# network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
 
 tags = {
-  Project = "aiops"
-  Owner   = "CHANGE-ME"
+  Project   = "aiops"
+  Owner     = "CHANGE-ME"
+  ManagedBy = "terraform"
 }

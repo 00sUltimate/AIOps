@@ -1,8 +1,10 @@
 module "network" {
   source = "../modules/network"
 
-  name = var.name
-  tags = var.tags
+  name                  = var.name
+  tags                  = var.tags
+  vpc_cidr              = var.network_vpc_cidr
+  availability_zone_ids = var.network_availability_zone_ids
 }
 
 module "compute" {
