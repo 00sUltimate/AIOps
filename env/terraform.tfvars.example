@@ -7,6 +7,8 @@ network_vpc_cidr = "10.42.0.0/16"
 # 고정할 경우 배포 리전의 AZ ID 두 개를 지정한다.
 # network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
 
+app_port = 8080
+
 tags = {
   Project   = "aiops"
   Owner     = "CHANGE-ME"

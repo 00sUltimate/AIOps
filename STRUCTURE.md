@@ -21,16 +21,18 @@ AIOps/
 │   ├── backend.hcl.example        # S3 상태 저장 위치·잠금 설정 예시
 │   ├── backend.tf                 # Terraform S3 backend 선언
 │   ├── main.tf                    # 하위 모듈 호출·연결
-│   ├── outputs.tf                 # VPC와 AZ별 서브넷 ID 출력
+│   ├── outputs.tf                 # 네트워크·공통 보안 리소스 출력
 │   ├── providers.tf               # AWS 리전·기본 태그 설정
 │   ├── terraform.tfvars.example   # 실제 배포 입력값 예시
 │   ├── tests/
+│   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   └── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── modules/                      # 기능별 하위 모듈
-│   ├── common/                    # 공통 Security Group·IAM 예정
-│   │   ├── main.tf
+│   ├── common/                    # 계층별 Security Group·앱 관리 권한
+│   │   ├── iam.tf                 # 앱 EC2의 Session Manager 역할·프로필
+│   │   ├── main.tf                # 보안 그룹과 허용 규칙
 │   │   ├── outputs.tf
 │   │   ├── variables.tf
 │   │   └── versions.tf
@@ -66,4 +68,4 @@ AIOps/
 └── STRUCTURE.md                  # 현재 파일 구조 설명
 ```
 
-`bootstrap/`은 상태 저장소를, `modules/network/`는 VPC와 서브넷 및 외부 연결을 정의합니다. `env/main.tf`는 네트워크 입력값을 전달하고 `env/outputs.tf`는 생성 결과를 노출합니다. 이후 `common`과 `compute` 등은 네트워크 모듈에서 필요한 ID를 참조합니다.
+`bootstrap/`은 상태 저장소를, `modules/network/`는 VPC와 서브넷 및 외부 연결을 정의합니다. `env/main.tf`는 VPC ID를 `common`에 넘겨 공통 보안 그룹을 구성합니다. 이후 `compute`는 사용할 서브넷, 보안 그룹과 IAM 프로필을 각각 참조할 수 있습니다.

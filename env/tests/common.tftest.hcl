@@ -1,0 +1,78 @@
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+}
+
+run "common_security" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name     = "aiops"
+    vpc_id   = "vpc-0123456789abcdef0"
+    app_port = 8081
+  }
+
+  assert {
+    condition = (
+      toset(keys(output.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres"]) &&
+      alltrue([for group in aws_security_group.this : group.vpc_id == "vpc-0123456789abcdef0"])
+    )
+    error_message = "All four workload security groups must be created in the supplied VPC."
+  }
+
+  assert {
+    condition = (
+      toset(keys(aws_vpc_security_group_ingress_rule.alb_public)) == toset(["80", "443"]) &&
+      alltrue([
+        for port, rule in aws_vpc_security_group_ingress_rule.alb_public :
+        rule.security_group_id == output.security_group_ids.alb && rule.cidr_ipv4 == "0.0.0.0/0" &&
+        rule.ip_protocol == "tcp" && rule.from_port == tonumber(port) && rule.to_port == tonumber(port)
+      ]) &&
+      toset(keys(aws_vpc_security_group_egress_rule.app_web)) == toset(["80", "443"]) &&
+      alltrue([
+        for port, rule in aws_vpc_security_group_egress_rule.app_web :
+        rule.security_group_id == output.security_group_ids.app && rule.cidr_ipv4 == "0.0.0.0/0" &&
+        rule.ip_protocol == "tcp" && rule.from_port == tonumber(port) && rule.to_port == tonumber(port)
+      ])
+    )
+    error_message = "Public IPv4 rules must be limited to ALB ingress and app web egress on TCP 80 and 443."
+  }
+
+  assert {
+    condition = (
+      {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        } == {
+        alb_to_app            = "${output.security_group_ids.alb}->${output.security_group_ids.app}:tcp:8081-8081"
+        app_to_pgbouncer      = "${output.security_group_ids.app}->${output.security_group_ids.pgbouncer}:tcp:6432-6432"
+        pgbouncer_to_postgres = "${output.security_group_ids.pgbouncer}->${output.security_group_ids.postgres}:tcp:5432-5432"
+      } &&
+      keys(aws_vpc_security_group_egress_rule.internal) == keys(aws_vpc_security_group_ingress_rule.internal) &&
+      alltrue([
+        for name, rule in aws_vpc_security_group_egress_rule.internal :
+        rule.security_group_id == aws_vpc_security_group_ingress_rule.internal[name].referenced_security_group_id &&
+        rule.referenced_security_group_id == aws_vpc_security_group_ingress_rule.internal[name].security_group_id &&
+        rule.ip_protocol == "tcp" && rule.from_port == aws_vpc_security_group_ingress_rule.internal[name].from_port &&
+        rule.to_port == aws_vpc_security_group_ingress_rule.internal[name].to_port
+      ])
+    )
+    error_message = "Internal connections must be authorized on both endpoints with no direct app-to-PostgreSQL or data-to-internet rule."
+  }
+
+  assert {
+    condition = (
+      one(jsondecode(aws_iam_role.app_ssm.assume_role_policy).Statement).Principal.Service == "ec2.amazonaws.com" &&
+      aws_iam_role_policy_attachment.app_ssm.role == aws_iam_role.app_ssm.name &&
+      aws_iam_role_policy_attachment.app_ssm.policy_arn == "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" &&
+      aws_iam_instance_profile.app_ssm.role == aws_iam_role.app_ssm.name &&
+      output.app_instance_profile_name == aws_iam_instance_profile.app_ssm.name
+    )
+    error_message = "The app instance profile must use the EC2 role with the Systems Manager core policy."
+  }
+}
