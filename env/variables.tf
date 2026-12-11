@@ -39,3 +39,10 @@ variable "network_availability_zone_ids" {
   description = "Two regional Availability Zone IDs, or null to select automatically"
   default     = null
 }
+
+variable "app_port" {
+  type        = number
+  description = "TCP port shared by the application and the ALB target group"
+  default     = 8080
+  nullable    = false
+}
