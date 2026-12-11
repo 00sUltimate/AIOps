@@ -1,1 +1,79 @@
-# 공용 Security Group · IAM role/policy 를 정의하는 자리.
+locals {
+  security_groups = {
+    alb       = "Public application load balancer"
+    app       = "Application workloads in private subnets"
+    pgbouncer = "PostgreSQL connection pooler"
+    postgres  = "Private PostgreSQL database"
+  }
+
+  web_ports = toset(["80", "443"])
+
+  # 각 연결은 출발지 egress와 목적지 ingress에 같은 포트를 적용한다.
+  internal_connections = {
+    alb_to_app = {
+      source      = "alb"
+      destination = "app"
+      port        = var.app_port
+    }
+    app_to_pgbouncer = {
+      source      = "app"
+      destination = "pgbouncer"
+      port        = 6432
+    }
+    pgbouncer_to_postgres = {
+      source      = "pgbouncer"
+      destination = "postgres"
+      port        = 5432
+    }
+  }
+}
+
+resource "aws_security_group" "this" {
+  for_each = local.security_groups
+
+  name_prefix = "${var.name}-${each.key}-"
+  description = each.value
+  vpc_id      = var.vpc_id
+
+  tags = merge(var.tags, { Name = "${var.name}-${each.key}" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_public" {
+  for_each = local.web_ports
+
+  security_group_id = aws_security_group.this["alb"].id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = tonumber(each.key)
+  to_port           = tonumber(each.key)
+}
+
+resource "aws_vpc_security_group_ingress_rule" "internal" {
+  for_each = local.internal_connections
+
+  security_group_id            = aws_security_group.this[each.value.destination].id
+  referenced_security_group_id = aws_security_group.this[each.value.source].id
+  ip_protocol                  = "tcp"
+  from_port                    = each.value.port
+  to_port                      = each.value.port
+}
+
+resource "aws_vpc_security_group_egress_rule" "internal" {
+  for_each = local.internal_connections
+
+  security_group_id            = aws_security_group.this[each.value.source].id
+  referenced_security_group_id = aws_security_group.this[each.value.destination].id
+  ip_protocol                  = "tcp"
+  from_port                    = each.value.port
+  to_port                      = each.value.port
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_web" {
+  for_each = local.web_ports
+
+  security_group_id = aws_security_group.this["app"].id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = tonumber(each.key)
+  to_port           = tonumber(each.key)
+}

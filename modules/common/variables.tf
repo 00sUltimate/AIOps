@@ -8,3 +8,21 @@ variable "tags" {
   description = "Tags applied to resources in this module"
   default     = {}
 }
+
+variable "vpc_id" {
+  type        = string
+  description = "VPC in which to create the shared security groups"
+  nullable    = false
+}
+
+variable "app_port" {
+  type        = number
+  description = "TCP port for requests and health checks from the ALB to the application"
+  default     = 8080
+  nullable    = false
+
+  validation {
+    condition     = var.app_port >= 1 && var.app_port <= 65535 && floor(var.app_port) == var.app_port
+    error_message = "app_port must be an integer between 1 and 65535."
+  }
+}

@@ -31,6 +31,8 @@ module "observability" {
 module "common" {
   source = "../modules/common"
 
-  name = var.name
-  tags = var.tags
+  name     = var.name
+  tags     = var.tags
+  vpc_id   = module.network.vpc_id
+  app_port = var.app_port
 }
