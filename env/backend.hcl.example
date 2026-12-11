@@ -1,5 +1,7 @@
-bucket         = "CHANGE-ME-state-bucket"
-key            = "aiops/terraform.tfstate"
+# terraform -chdir=bootstrap output 결과를 사용한다.
+bucket         = "aiops-tfstate-change-me"
 region         = "ap-northeast-2"
 dynamodb_table = "aiops-tfstate-lock"
-encrypt        = true
+
+# aws sts get-caller-identity의 Account 값으로 바꾼다.
+allowed_account_ids = ["CHANGE-ME"]
