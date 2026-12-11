@@ -1,6 +1,8 @@
-# 부분 설정: 값은 코드에 두지 않고 -backend-config 로 주입한다.
-#   cd env; cp backend.hcl.example backend.hcl   # bootstrap 출력값으로 수정
-#   terraform init -backend-config=backend.hcl
+# 두 팀원이 같은 상태 경로를 쓰도록 경로와 암호화 설정을 공유한다.
+# AWS 계정과 bootstrap 출력값은 env/backend.hcl에서 읽는다.
 terraform {
-  backend "s3" {}
+  backend "s3" {
+    key     = "aiops/terraform.tfstate"
+    encrypt = true
+  }
 }

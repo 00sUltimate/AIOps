@@ -3,6 +3,8 @@
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+/env/backend.hcl
+*.tfplan
 crash.log
 crash.*.log
 override.tf
