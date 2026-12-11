@@ -47,7 +47,11 @@
 - [x] ECR 준비 단계와 임시 WAS 배치 단계를 로컬에서 검증한다.
 - [ ] AWS 배포 후 임시 WAS의 ALB 응답, 헬스 체크와 앱 EC2의 Session Manager 접속을 확인한다.
 - [ ] AI 서버의 실행 환경과 필요한 저장 방식을 결정한다.
-- [ ] PostgreSQL과 PgBouncer를 연결하고 Redis와 MongoDB의 접속 경로를 각각 구성한다.
+- [x] 기본 AZ의 Data private 서브넷에 PostgreSQL과 PgBouncer용 EC2를 정의하고 사설 접속 정보를 출력한다.
+- [x] PostgreSQL에 별도 암호화 EBS 볼륨을 연결하는 코드를 작성한다.
+- [x] Storage 활성화 전후의 배치와 EBS 암호화 설정을 로컬에서 검증한다.
+- [ ] PostgreSQL·PgBouncer AMI와 관리 경로를 준비하고, 볼륨 마운트·인증·PgBouncer 경유 쓰기와 읽기를 확인한다.
+- [ ] Redis와 MongoDB의 접속 경로를 각각 구성한다.
 - [ ] WAS에서 각 데이터 저장소 연결을 확인하고 데이터 보존·복구 절차를 검증한다.
 
 ## 6. Observability

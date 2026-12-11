@@ -11,11 +11,11 @@ env/                  배포 시 실행하는 루트 모듈 + 배포 값 예시 
 modules/common        공용 Security Group · IAM role/policy
 modules/network       VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute       ECR · ECS on EC2 · WAS · ALB
-modules/storage       S3 · EFS (모델 · 데이터)
+modules/storage       PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
 modules/observability Prometheus · Grafana
 ```
 
-`network`, `common`, `compute` 모듈은 구현되어 있으며 `storage`와 `observability`는 골격 상태다.
+`network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드가 준비되어 있다. `observability`는 골격 상태다.
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
 
@@ -126,6 +126,24 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
    ```
 
 AWS에서 처음 적용할 때는 ECS 서비스에 필요한 서비스 연결 역할을 AWS가 생성할 수 있는지 확인한다. 이 단계의 ALB는 HTTP로 임시 연결을 확인한다. HTTPS 인증서, 실제 서비스 이미지 전환과 AI가 확장 그룹을 제어하는 기능은 후속 작업이다.
+
+## PostgreSQL 배치 기반
+
+`storage`는 기본 AZ의 Data private 서브넷에 PostgreSQL과 PgBouncer용 EC2를 한 대씩 배치한다. 기존 Common 보안 그룹으로 `WAS → PgBouncer:6432 → PostgreSQL:5432`에 필요한 트래픽을 허용한다. 데이터 서브넷의 인터넷 기본 경로와 관리 접속은 보류한다.
+
+기본값인 `storage_ami_ids = null`에서는 Storage 리소스를 만들지 않는다. 배포할 때는 프로젝트 AWS 계정과 리전에서 사용할 수 있고, 각 프로그램이 미리 설치된 Linux x86_64 AMI 두 개를 `env/terraform.tfvars`에 입력한다. 아래 AMI ID는 형식을 보여주는 예시다.
+
+```hcl
+storage_ami_ids = {
+  postgres  = "ami-00000000000000001"
+  pgbouncer = "ami-00000000000000002"
+}
+postgres_data_volume_size_gib = 20
+```
+
+PostgreSQL용 암호화 EBS는 데이터 EC2와 별개로 관리한다. 같은 AZ에 데이터 볼륨을 만들고 PostgreSQL EC2에만 연결한다. Terraform은 볼륨 삭제나 교체를 막도록 설정되어 있으므로 첫 적용 후 `storage_ami_ids`를 `null`로 되돌리는 계획도 차단된다. 데이터 계층을 제거하거나 다른 AZ로 옮길 때는 먼저 스냅샷과 데이터 보존 방식을 정한다.
+
+배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 이 출력은 배치 정보다. AMI 제작, 파일시스템 마운트 및 PostgreSQL 데이터 경로 설정, 관리자 접속, DB 계정 초기화, PgBouncer 설정과 SQL 쓰기·읽기 검증은 실제 연동 단계에서 진행한다.
 
 ## 검증
 
