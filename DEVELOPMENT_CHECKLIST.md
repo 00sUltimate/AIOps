@@ -34,9 +34,11 @@
 
 ## 4. Common
 
-- [ ] 계층별로 허용할 통신과 포트를 정하고 Security Group에 반영한다.
-- [ ] 공통 IAM 역할, 정책, 필요한 EC2 Instance Profile을 정의한다.
-- [ ] 관리 접속 방식을 정하고 허용 대상과 차단 대상을 검증한다.
+- [x] ALB → WAS → PgBouncer → PostgreSQL 연결과 앱의 외부 웹 통신을 Security Group에 반영한다.
+- [x] 앱 EC2용 Session Manager 역할과 Instance Profile을 정의하고 사용 방법을 기록한다.
+- [x] 데이터 서브넷의 인터넷 경로를 보류하고, 데이터 계층에서 시작하는 연결을 PgBouncer → PostgreSQL로 제한한다.
+- [x] 로컬에서 보안 그룹과 IAM 구성 및 허용 규칙을 검증한다.
+- [ ] AWS 배포 후 ALB → WAS 연결과 앱 EC2의 Session Manager 접속을 확인한다.
 
 ## 5. Compute / Storage
 
