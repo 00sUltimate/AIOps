@@ -27,7 +27,8 @@ AIOps/
 │   ├── tests/
 │   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
-│   │   └── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
+│   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
+│   │   └── observability.tftest.hcl # 사설 모니터링 배치와 검사 대상 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── examples/
@@ -55,7 +56,10 @@ AIOps/
 │   │   ├── subnets.tf
 │   │   ├── variables.tf
 │   │   └── versions.tf
-│   ├── observability/             # Prometheus·Grafana 예정
+│   ├── observability/             # WAS 헬스 체크와 Grafana 대시보드
+│   │   ├── bootstrap.sh.tftpl
+│   │   ├── config/
+│   │   ├── iam.tf
 │   │   ├── main.tf
 │   │   ├── outputs.tf
 │   │   ├── variables.tf
