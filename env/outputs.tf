@@ -28,3 +28,11 @@ output "compute" {
     scale_out_asg_name = module.compute.scale_out_asg_name
   }
 }
+
+output "observability" {
+  description = "WAS probe target and monitoring host for Session Manager"
+  value = {
+    instance_id = module.observability.instance_id
+    probe_url   = module.observability.probe_url
+  }
+}

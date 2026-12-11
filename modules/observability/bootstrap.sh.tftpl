@@ -1,0 +1,62 @@
+#!/bin/bash
+set -euo pipefail
+
+dnf install -y --setopt=retries=8 docker openssl
+if ! rpm -q amazon-ssm-agent >/dev/null; then
+  dnf install -y https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/linux_amd64/amazon-ssm-agent.rpm
+fi
+systemctl enable --now docker amazon-ssm-agent
+
+base=/opt/aiops-monitoring
+install -d -m 0755 "$base" "$base/dashboards"
+
+cat > "$base/prometheus.yml" <<'PROMETHEUS_CONFIG'
+${prometheus_config}
+PROMETHEUS_CONFIG
+
+cat > "$base/blackbox.yml" <<'BLACKBOX_CONFIG'
+${blackbox_config}
+BLACKBOX_CONFIG
+
+cat > "$base/grafana-datasource.yml" <<'DATASOURCE_CONFIG'
+${datasource_config}
+DATASOURCE_CONFIG
+
+cat > "$base/grafana-dashboards.yml" <<'DASHBOARDS_CONFIG'
+${dashboards_config}
+DASHBOARDS_CONFIG
+
+cat > "$base/dashboards/was-health.json" <<'WAS_DASHBOARD'
+${was_dashboard}
+WAS_DASHBOARD
+
+# Create the password on the host and keep it out of user data and container environment variables.
+if [ ! -s "$base/grafana-admin-password" ]; then
+  (umask 077; openssl rand -hex 24 | tr -d '\n' > "$base/grafana-admin-password")
+fi
+chown 472:0 "$base/grafana-admin-password"
+chmod 0400 "$base/grafana-admin-password"
+
+docker network create aiops-monitoring
+
+docker run -d --name aiops-blackbox --network aiops-monitoring --restart unless-stopped \
+  -v "$base/blackbox.yml:/config/blackbox.yml:ro" \
+  prom/blackbox-exporter:v0.30.0 --config.file=/config/blackbox.yml
+
+docker run -d --name aiops-prometheus --network aiops-monitoring --restart unless-stopped \
+  -v "$base/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+  -v aiops-prometheus-data:/prometheus \
+  prom/prometheus:v3.13.6 --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=7d --storage.tsdb.retention.size=2GB
+
+docker run -d --name aiops-grafana --network aiops-monitoring --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 \
+  -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password \
+  -e GF_USERS_ALLOW_SIGN_UP=false \
+  -e GF_ANALYTICS_REPORTING_ENABLED=false \
+  -v "$base/grafana-admin-password:/run/secrets/grafana-admin-password:ro" \
+  -v "$base/grafana-datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro" \
+  -v "$base/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/was.yml:ro" \
+  -v "$base/dashboards:/opt/aiops-dashboards:ro" \
+  -v aiops-grafana-data:/var/lib/grafana \
+  grafana/grafana:12.4.17
