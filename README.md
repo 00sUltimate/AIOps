@@ -10,12 +10,12 @@ env/                  배포 시 실행하는 루트 모듈 + 배포 값 예시 
                       환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
 modules/common        공용 Security Group · IAM role/policy
 modules/network       VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
-modules/compute       EKS/EC2(GPU) 노드
+modules/compute       ECR · ECS on EC2 · WAS · ALB
 modules/storage       S3 · EFS (모델 · 데이터)
 modules/observability Prometheus · Grafana
 ```
 
-`network`와 `common` 모듈은 구현되어 있으며 나머지 하위 모듈은 골격 상태다.
+`network`, `common`, `compute` 모듈은 구현되어 있으며 `storage`와 `observability`는 골격 상태다.
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
 
@@ -97,6 +97,35 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 `app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 연결은 PgBouncer의 PostgreSQL 연결만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다. 데이터 서브넷은 VPC 내부 경로를 유지한다.
 
 `terraform -chdir=env output common`으로 보안 그룹 ID와 앱 EC2에 붙일 Instance Profile 이름을 확인할 수 있다. 이 프로필에 연결된 역할은 앱 EC2의 SSM Agent에 Systems Manager 관리 권한을 제공한다. 실제 Session Manager 접속에는 SSM Agent, AWS의 Systems Manager 엔드포인트까지 나가는 HTTPS 경로, 팀원의 세션 시작 권한이 필요하다. data private의 관리 접속은 데이터 계층을 구현할 때 정한다.
+
+## Compute 첫 배포
+
+배포 경로는 `ECR 이미지 → ECS 태스크 → ALB`다. ECS를 실행하는 EC2는 첫 번째 AZ의 app private 서브넷에서 한 대로 시작한다. 두 번째 AZ에도 시작 템플릿을 사용하는 별도 확장 그룹을 만들고 EC2는 0대로 둔다. 두 public 서브넷에 붙은 ALB가 HTTP 요청을 ECS 태스크의 사설 IP로 전달하고 같은 앱 포트의 `/health`를 검사한다.
+
+**`examples/temporary-was`는 ALB와 ECS 사이의 연결을 확인하기 위한 임시 WAS다.** `/`는 서비스 식별용 JSON을, `/health`는 HTTP 200을 반환한다. 나중에 실제 애플리케이션을 새 태그로 같은 ECR에 올려 전환한다. 실제 이미지도 Linux `amd64`에서 실행되고 `app_port`와 `/health`에 응답해야 한다.
+
+1. AWS에 처음 적용할 때는 `env/terraform.tfvars`의 `app_image_tag = null`을 유지한다. `terraform plan`과 `apply`로 ECR을 준비한다. 이때 Compute의 ECS, EC2 워커, ALB는 생성되지 않는다.
+2. Docker가 설치된 머신에서 프로젝트 AWS 프로필로 로그인한 다음 임시 이미지를 빌드하고 올린다. `--region`은 `env/terraform.tfvars`의 배포 리전과 맞춘다. ECR의 태그는 덮어쓸 수 없으므로 다시 빌드할 때는 새 태그를 쓴다.
+
+   ```powershell
+   $compute = terraform -chdir=env output -json compute | ConvertFrom-Json
+   $repository = $compute.repository_url
+   $registry = ($repository -split '/')[0]
+   $tag = 'temporary-was-v1'
+   aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin $registry
+   docker build --platform linux/amd64 --tag "${repository}:$tag" examples/temporary-was
+   docker push "${repository}:$tag"
+   ```
+
+3. `env/terraform.tfvars`에 `app_image_tag = "temporary-was-v1"`을 설정하고 `plan`을 확인한 뒤 적용한다. Terraform은 올린 이미지의 다이제스트를 조회해 태스크 정의에 사용한다. 이후 ALB DNS 주소에서 응답과 헬스 체크를 확인한다.
+
+   ```powershell
+   $compute = terraform -chdir=env output -json compute | ConvertFrom-Json
+   curl.exe --fail "http://$($compute.alb_dns_name)/"
+   curl.exe --fail "http://$($compute.alb_dns_name)/health"
+   ```
+
+AWS에서 처음 적용할 때는 ECS 서비스에 필요한 서비스 연결 역할을 AWS가 생성할 수 있는지 확인한다. 이 단계의 ALB는 HTTP로 임시 연결을 확인한다. HTTPS 인증서, 실제 서비스 이미지 전환과 AI가 확장 그룹을 제어하는 기능은 후속 작업이다.
 
 ## 검증
 

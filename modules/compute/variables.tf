@@ -8,3 +8,59 @@ variable "tags" {
   description = "Tags applied to resources in this module"
   default     = {}
 }
+
+variable "vpc_id" {
+  type        = string
+  description = "VPC for the load balancer and ECS workers"
+}
+
+variable "public_subnet_ids" {
+  type        = set(string)
+  description = "Public subnets in both AZs for the ALB"
+}
+
+variable "primary_app_subnet_id" {
+  type        = string
+  description = "App subnet for the initial ECS worker"
+}
+
+variable "scale_out_app_subnet_id" {
+  type        = string
+  description = "App subnet for future ECS capacity"
+}
+
+variable "alb_security_group_id" {
+  type        = string
+  description = "Common security group for the public ALB"
+}
+
+variable "app_security_group_id" {
+  type        = string
+  description = "Common security group attached to ECS task interfaces"
+}
+
+variable "app_instance_profile_name" {
+  type        = string
+  description = "Common IAM instance profile for app EC2 hosts"
+}
+
+variable "app_instance_role_name" {
+  type        = string
+  description = "Role in the app instance profile to grant ECS agent permissions"
+}
+
+variable "app_port" {
+  type        = number
+  description = "TCP port used by the container and the ALB target group"
+}
+
+variable "app_image_tag" {
+  type        = string
+  description = "Existing image tag in the app ECR repository. Null creates the registry before the runtime."
+  default     = null
+
+  validation {
+    condition     = var.app_image_tag == null ? true : can(regex("^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$", var.app_image_tag))
+    error_message = "app_image_tag must be null or a valid Docker image tag."
+  }
+}
