@@ -1,0 +1,61 @@
+# AIOps 개발 체크리스트
+
+2인 팀 기준으로 각 단계의 코드 검증과 AWS 확인을 구분한다. 한 사람이 변경을 맡고 다른 사람이 PR에서 코드와 변경 범위를 확인한다. AWS 배포가 필요한 항목은 실제로 확인한 뒤 체크한다.
+
+## 1. Bootstrap
+
+- [x] S3 상태 버킷과 DynamoDB 잠금 테이블을 정의한다.
+- [x] S3 버전 관리, 저장 시 암호화, 공개 차단, HTTPS 강제, Terraform의 버킷 삭제 방지를 설정한다.
+- [x] 입력값 예시, 다음 단계에서 사용할 출력값, Git 제외 규칙을 준비한다.
+- [x] 오너가 최초 배포하고 팀원이 공유 backend를 쓰는 절차를 기록한다.
+- [x] 로컬에서 Terraform 포맷과 구성 유효성을 검증한다.
+- [ ] 배포 시 오너의 AWS CLI 계정과 버킷 이름을 확인하고 `plan`을 리뷰한 뒤 `apply`한다.
+- [ ] 배포 후 상태 버킷과 잠금 테이블을 확인하고 bootstrap의 로컬 상태 파일을 백업한다.
+
+완료 기준은 `env/`가 사용할 상태 저장소와 잠금 테이블을 코드로 재현할 수 있는 것이다. 실제 AWS 리소스 생성은 별도로 기록한다.
+
+## 2. env 기본 설정
+
+- [x] `backend.hcl`과 `terraform.tfvars`의 입력값 및 사용법을 정리한다.
+- [x] 공용 상태 경로를 코드에 두고 S3 backend와 AWS Provider에 프로젝트 계정 검사를 설정한다.
+- [ ] 두 사람의 AWS CLI 프로필이 같은 프로젝트 계정에 연결되는지 확인한다.
+- [ ] AWS 적용 시 두 사람의 프로필로 공유 S3 backend 초기화와 DynamoDB 잠금 동작을 확인한다.
+- [x] AWS 연결 없이 포맷, 구성, 계정 ID 입력 검증을 통과한다.
+
+## 3. Network
+
+- [x] VPC CIDR과 2개 가용 영역의 public, app private, data private 서브넷 CIDR을 정한다.
+- [x] VPC, 서브넷, Internet Gateway, 라우팅 테이블과 연결을 구현한다.
+- [x] EC2 NAT 한 대와 두 app private 서브넷의 HTTP·HTTPS 아웃바운드 경로를 구성한다. data private은 VPC 내부 경로만 사용한다.
+- [x] VPC ID와 AZ별 서브넷 ID를 `env/`에서 참조하고 출력할 수 있게 한다.
+- [x] 첫 번째 AZ를 기본 배치 구역으로 지정하고 두 번째 AZ의 app private 서브넷을 확장용으로 노출한다.
+- [x] 로컬에서 Terraform 구성, 서브넷 CIDR, 라우팅 연결, NAT 보안 규칙과 시작 스크립트 문법을 검증한다.
+- [ ] AWS 배포 후 기본 app 서브넷의 HTTPS 연결과 data private의 인터넷 기본 경로가 없는지 확인한다.
+
+## 4. Common
+
+- [ ] 계층별로 허용할 통신과 포트를 정하고 Security Group에 반영한다.
+- [ ] 공통 IAM 역할, 정책, 필요한 EC2 Instance Profile을 정의한다.
+- [ ] 관리 접속 방식을 정하고 허용 대상과 차단 대상을 검증한다.
+
+## 5. Compute / Storage
+
+- [ ] ECR, private ECS/WAS, public ALB를 연결해 첫 요청과 헬스 체크를 검증한다.
+- [ ] 초기 EC2는 기본 AZ에 배치하고, 확장 AZ의 앱 인스턴스는 0대로 시작하도록 구성한다.
+- [ ] AI 서버의 실행 환경과 필요한 저장 방식을 결정한다.
+- [ ] PostgreSQL과 PgBouncer를 연결하고 Redis와 MongoDB의 접속 경로를 각각 구성한다.
+- [ ] WAS에서 각 데이터 저장소 연결을 확인하고 데이터 보존·복구 절차를 검증한다.
+
+## 6. Observability
+
+- [ ] Prometheus에서 서비스와 인프라 지표를 수집하고 Grafana 대시보드를 만든다.
+- [ ] 기준 부하와 장애 상황을 만들어 수집 지표와 경보를 확인한다.
+- [ ] 수집한 지표를 AI 분석에 전달하고 이상 탐지 결과를 확인한다.
+- [ ] AI가 확장 AZ의 앱 인스턴스를 늘리도록 연결하고, 처음 띄운 인스턴스의 HTTPS 연결과 서비스 등록을 확인한다.
+
+## 7. CI/CD 완성
+
+- [ ] PR에서 Terraform 검증과 애플리케이션 테스트를 실행한다.
+- [ ] GitHub Actions의 AWS 인증, 컨테이너 빌드, ECR 업로드, ECS 배포를 구성한다.
+- [ ] Terraform `plan` 검토 및 `apply` 실행 시점과 권한을 정한다.
+- [ ] 배포 후 헬스 체크와 실패 시 롤백을 검증한다.

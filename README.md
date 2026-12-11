@@ -9,41 +9,89 @@ bootstrap/            state 용 S3 버킷 + DynamoDB lock 테이블 (로컬 stat
 env/                  배포 시 실행하는 루트 모듈 + 배포 값 예시 (backend.hcl · tfvars)
                       환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
 modules/common        공용 Security Group · IAM role/policy
-modules/network       VPC · subnet · NAT
+modules/network       VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute       EKS/EC2(GPU) 노드
 modules/storage       S3 · EFS (모델 · 데이터)
 modules/observability Prometheus · Grafana
 ```
 
-모듈은 현재 골격만 있고 리소스는 없다.
+`network` 모듈은 구현되어 있으며 나머지 하위 모듈은 골격 상태다.
+
+단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
 
 ## 사용법
 
 Terraform 버전은 `.terraform-version` 을 따른다.
 
-1. bootstrap (최초 1회, 로컬 state)
-   ```
-   cd bootstrap
-   terraform init
-   terraform apply -var state_bucket_name=<전역 유일한 버킷 이름>
-   ```
-   출력된 버킷 · lock 테이블 이름을 확인한다.
-2. 루트 모듈 (`env/`)
-   ```
-   cd env
-   cp backend.hcl.example backend.hcl        # 값을 bootstrap 출력으로 수정
-   cp terraform.tfvars.example terraform.tfvars
-   terraform init -backend-config=backend.hcl
-   terraform plan
+1. Bootstrap은 프로젝트 AWS 계정에 처음 배포할 때 오너가 배포 권한이 있는 CLI 프로필로 실행한다. AWS 콘솔에 초대한 팀원은 각자의 로그인으로 같은 프로젝트 계정에 접근한다. CLI 프로필이 프로젝트 계정으로 연결되는지는 `aws sts get-caller-identity`의 `Account` 값으로 확인할 수 있다.
+
+   아래 명령은 저장소 루트의 PowerShell에서 실행한다. `bootstrap/terraform.tfvars`에 실제 버킷 이름을 적고 `plan` 결과를 확인한 다음 `apply`를 실행한다.
+
+   ```powershell
+   Copy-Item bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
+   terraform -chdir=bootstrap init
+   terraform -chdir=bootstrap plan -out=bootstrap.tfplan
+   terraform -chdir=bootstrap apply bootstrap.tfplan
+   terraform -chdir=bootstrap output
    ```
 
-`backend.hcl` · `terraform.tfvars` 는 git 에 올리지 않는다.
+   예시의 `aiops-tfstate-change-me`를 팀에서 정한 고유한 이름으로 바꾼다. 출력된 `state_bucket_name`, `lock_table_name`, `state_region`은 다음 단계의 `backend.hcl`에 각각 `bucket`, `dynamodb_table`, `region`으로 옮긴다.
+
+   오너가 `bootstrap/terraform.tfstate`를 접근이 제한된 팀 백업 위치에 보관한다. 이 파일에는 상태 저장소 자체의 리소스 정보가 들어 있다. 이후 bootstrap을 수정할 때도 같은 상태 파일을 사용한다. 팀원 두 명은 `env/`에서 오너가 만든 공유 backend를 사용한다. `env/`를 처음 연결할 때는 각 CLI 프로필의 S3와 DynamoDB 접근 권한을 확인한다.
+
+2. 루트 모듈 (`env/`)은 팀의 실제 인프라를 배포하는 진입점이다. 두 팀원은 각자 AWS CLI 프로필을 사용하고 동일한 프로젝트 계정과 상태 경로를 사용한다. 저장소 루트의 PowerShell에서 아래처럼 준비한다. `aiops-profile`은 각자 설정한 CLI 프로필 이름으로 바꾼다.
+
+   ```powershell
+   $env:AWS_PROFILE = "aiops-profile"
+   aws sts get-caller-identity --query Account --output text
+   Copy-Item env/backend.hcl.example env/backend.hcl
+   Copy-Item env/terraform.tfvars.example env/terraform.tfvars
+   ```
+
+   | 파일 | 설정할 값 |
+   | --- | --- |
+   | `env/backend.hcl` | Bootstrap 출력으로 `bucket`, `dynamodb_table`, `region`을 채운다. `allowed_account_ids`에 위 명령으로 확인한 프로젝트 계정 ID를 문자열로 넣는다. `env/backend.tf`의 `key`는 버킷 안의 공용 상태 경로다. |
+   | `env/terraform.tfvars` | 같은 프로젝트 계정 ID를 `aws_account_id`에 넣는다. `region`은 리소스를 배포할 리전이고 `name`, `tags`는 리소스 이름과 분류에 쓰인다. |
+
+   S3 backend는 `init`에서, AWS Provider는 리소스를 관리할 때 각각 로그인한 AWS 계정을 검사한다. `backend.hcl`에서 계정 ID를 지정하고 `terraform.tfvars`에도 같은 값을 적는 이유는 두 설정을 Terraform이 별도로 읽기 때문이다. 두 사람의 프로필 이름은 서로 달라도 된다.
+
+   Bootstrap 배포를 마치고 값과 권한을 확인한 뒤, 각자 공유 backend를 초기화한다. 이미 같은 S3 경로에 연결한 작업 디렉터리에 이 설정을 처음 반영한다면 `init`에 `-reconfigure`를 추가한다. 상태 경로 자체를 변경하는 작업은 별도의 상태 이전 절차로 다룬다.
+
+   ```powershell
+   terraform -chdir=env init -backend-config=backend.hcl
+   terraform -chdir=env plan -lock-timeout=30s
+   ```
+
+`backend.hcl`, `terraform.tfvars`, 상태 파일, 저장된 `*.tfplan`은 Git에서 제외한다.
+
+## 네트워크
+
+VPC의 기본 주소 범위는 `10.42.0.0/16`이다. 두 가용 영역(AZ)에 역할별 서브넷을 하나씩 배치한다. 가용 영역은 리전 안에서 서로 분리된 배포 위치다.
+
+| 서브넷 | 첫 번째 AZ | 두 번째 AZ | 기본 경로 |
+| --- | --- | --- | --- |
+| Public | `10.42.0.0/24` | `10.42.1.0/24` | Internet Gateway |
+| App private | `10.42.16.0/24` | `10.42.17.0/24` | 첫 번째 public 서브넷의 EC2 NAT |
+| Data private | `10.42.32.0/24` | `10.42.33.0/24` | VPC 내부 경로만 사용 |
+
+`env/terraform.tfvars`에서 `network_vpc_cidr`에 다른 IPv4 `/16`을 지정할 수 있다. 기본 설정은 배포 리전의 일반 AZ ID를 정렬해 앞의 두 개를 사용한다. 처음 배포할 때 정해진 AZ 조합을 유지하려면 `network_availability_zone_ids`에 해당 ID 두 개를 기록한다.
+
+선택한 두 AZ 중 첫 번째는 기본 배치 구역(`primary`)이다. NAT와 앞으로 배포할 기본 EC2는 이 구역에 둔다. 두 번째는 확장 구역(`scale_out`)이다. Public, app, data 서브넷과 라우팅을 미리 준비하고 초기 EC2는 배치하지 않는다. 이후 AI가 앱 용량을 늘릴 때 두 번째 AZ의 app private 서브넷을 대상으로 연결한다.
+
+EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 두 app 서브넷의 외부 연결이 영향을 받는다.
+
+배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 인터넷 기본 경로가 없는지 확인한다. VPC 내부에서 어떤 계층끼리 통신할지는 Common 단계에서 Security Group으로 설정한다.
 
 ## 검증
 
-```
-terraform fmt -check -recursive          # 저장소 루트에서
-(cd env && terraform init -backend=false && terraform validate)
-(cd bootstrap && terraform init -backend=false && terraform validate)
+아래 명령은 AWS 로그인이나 상태 버킷 없이 Terraform 구성과 포맷을 확인한다. 최초 `init`에서는 Provider를 내려받는다.
+
+```powershell
+terraform fmt -check -recursive
+terraform -chdir=env init -backend=false
+terraform -chdir=env validate
+terraform -chdir=env test
+terraform -chdir=bootstrap init -backend=false
+terraform -chdir=bootstrap validate
 pre-commit run -a
 ```

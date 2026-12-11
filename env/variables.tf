@@ -1,6 +1,17 @@
+variable "aws_account_id" {
+  type        = string
+  description = "AWS account ID allowed to deploy this environment"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be the 12-digit AWS project account ID."
+  }
+}
+
 variable "region" {
   type        = string
-  description = "AWS region"
+  description = "AWS region where the infrastructure resources are deployed"
   default     = "ap-northeast-2"
 }
 
@@ -14,4 +25,17 @@ variable "tags" {
   type        = map(string)
   description = "Default tags applied to all resources"
   default     = {}
+}
+
+variable "network_vpc_cidr" {
+  type        = string
+  description = "IPv4 /16 CIDR for the project VPC"
+  default     = "10.42.0.0/16"
+  nullable    = false
+}
+
+variable "network_availability_zone_ids" {
+  type        = set(string)
+  description = "Two regional Availability Zone IDs, or null to select automatically"
+  default     = null
 }

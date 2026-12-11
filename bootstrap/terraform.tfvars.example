@@ -1,0 +1,9 @@
+region            = "ap-northeast-2"
+state_bucket_name = "aiops-tfstate-change-me"
+lock_table_name   = "aiops-tfstate-lock"
+
+tags = {
+  Project   = "aiops"
+  ManagedBy = "terraform"
+  Component = "tfstate"
+}
