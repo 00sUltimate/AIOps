@@ -27,7 +27,8 @@ AIOps/
 │   ├── tests/
 │   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
-│   │   └── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
+│   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
+│   │   └── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── examples/
@@ -60,7 +61,8 @@ AIOps/
 │   │   ├── outputs.tf
 │   │   ├── variables.tf
 │   │   └── versions.tf
-│   └── storage/                   # 현재 설명은 모델·데이터용 S3·EFS
+│   └── storage/                   # PostgreSQL·PgBouncer 배치 기반
+│       ├── ebs.tf                 # 암호화 데이터 볼륨과 연결
 │       ├── main.tf
 │       ├── outputs.tf
 │       ├── variables.tf

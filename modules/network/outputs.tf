@@ -26,10 +26,11 @@ output "data_subnet_ids" {
 output "primary" {
   description = "Availability Zone and subnets for baseline workloads"
   value = {
-    availability_zone_id = local.primary_zone_id
-    public_subnet_id     = aws_subnet.public[local.primary_zone_id].id
-    app_subnet_id        = aws_subnet.app[local.primary_zone_id].id
-    data_subnet_id       = aws_subnet.data[local.primary_zone_id].id
+    availability_zone_id          = local.primary_zone_id
+    public_subnet_id              = aws_subnet.public[local.primary_zone_id].id
+    app_subnet_id                 = aws_subnet.app[local.primary_zone_id].id
+    data_subnet_id                = aws_subnet.data[local.primary_zone_id].id
+    data_subnet_availability_zone = aws_subnet.data[local.primary_zone_id].availability_zone
   }
 }
 
