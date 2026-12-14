@@ -53,6 +53,22 @@ variable "app_image_tag" {
   default     = null
 }
 
+variable "storage_ami_ids" {
+  type = object({
+    postgres  = string
+    pgbouncer = string
+  })
+  description = "Prepared AMIs for the data hosts. Null skips data host and volume creation."
+  default     = null
+}
+
+variable "postgres_data_volume_size_gib" {
+  type        = number
+  description = "Size of the persistent PostgreSQL data volume in GiB"
+  default     = 20
+  nullable    = false
+}
+
 variable "observability_enabled" {
   type        = bool
   description = "Deploy WAS monitoring after the Compute runtime is enabled"

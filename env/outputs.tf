@@ -29,6 +29,15 @@ output "compute" {
   }
 }
 
+output "storage" {
+  description = "Private PostgreSQL and PgBouncer endpoints and the persistent data volume"
+  value = {
+    pgbouncer_endpoint      = module.storage.pgbouncer_endpoint
+    postgres_endpoint       = module.storage.postgres_endpoint
+    postgres_data_volume_id = module.storage.postgres_data_volume_id
+  }
+}
+
 output "observability" {
   description = "WAS probe target and monitoring host for Session Manager"
   value = {

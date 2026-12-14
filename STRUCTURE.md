@@ -16,19 +16,22 @@ AIOps/
 │   ├── terraform.tfvars.example   # 상태 버킷·잠금 테이블 입력 예시
 │   ├── variables.tf               # 버킷 이름·리전·잠금 테이블·태그 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
+├── docs/
+│   └── was-monitoring.md          # WAS 모니터링 및 SSM 접속 절차
 ├── env/                          # 실제 인프라 배포의 루트 모듈
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
 │   ├── backend.hcl.example        # S3 상태 저장 위치·잠금 설정 예시
 │   ├── backend.tf                 # Terraform S3 backend 선언
 │   ├── main.tf                    # 하위 모듈 호출·연결
-│   ├── outputs.tf                 # 네트워크·공통 보안·Compute 출력
+│   ├── outputs.tf                 # 네트워크·공통 보안·Compute·Storage·Observability 출력
 │   ├── providers.tf               # AWS 리전·기본 태그 설정
 │   ├── terraform.tfvars.example   # 실제 배포 입력값 예시
 │   ├── tests/
 │   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
-│   │   └── observability.tftest.hcl # 사설 모니터링 배치와 검사 대상 테스트
+│   │   ├── observability.tftest.hcl # 사설 모니터링 배치와 검사 대상 테스트
+│   │   └── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── examples/
@@ -64,7 +67,8 @@ AIOps/
 │   │   ├── outputs.tf
 │   │   ├── variables.tf
 │   │   └── versions.tf
-│   └── storage/                   # 현재 설명은 모델·데이터용 S3·EFS
+│   └── storage/                   # PostgreSQL·PgBouncer 배치 기반
+│       ├── ebs.tf                 # 암호화 데이터 볼륨과 연결
 │       ├── main.tf
 │       ├── outputs.tf
 │       ├── variables.tf
