@@ -15,9 +15,10 @@ modules/storage       PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이�
 modules/observability Prometheus · Grafana
 ```
 
-`network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드가 준비되어 있다. `observability`는 골격 상태다.
+`network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드, WAS 헬스 체크용 `observability` 코드가 준비되어 있다.
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
+임시 WAS를 배포한 뒤 [WAS 모니터링 절차](docs/was-monitoring.md)에 따라 상태를 확인한다.
 
 ## 사용법
 

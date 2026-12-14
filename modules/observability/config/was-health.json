@@ -1,0 +1,55 @@
+{
+  "uid": "aiops-was-health",
+  "title": "WAS Health",
+  "schemaVersion": 39,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "WAS /health",
+      "gridPos": { "h": 5, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "aiops-prometheus" },
+      "targets": [{ "refId": "A", "expr": "probe_success{job=\"was_health\"}", "instant": true, "range": false }],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No probe data",
+          "mappings": [{ "type": "value", "options": { "0": { "text": "Failed", "color": "red" }, "1": { "text": "Healthy", "color": "green" } } }]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Exporter scrape",
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "aiops-prometheus" },
+      "targets": [{ "refId": "A", "expr": "up{job=\"was_health\"}", "instant": true, "range": false }],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No scrape data",
+          "mappings": [{ "type": "value", "options": { "0": { "text": "Unavailable", "color": "red" }, "1": { "text": "Available", "color": "green" } } }]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "WAS health response time",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "aiops-prometheus" },
+      "targets": [{ "refId": "A", "expr": "probe_duration_seconds{job=\"was_health\"} and on(job, instance) (probe_success{job=\"was_health\"} == 1)", "legendFormat": "{{instance}}" }],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "WAS probe history (1 = healthy, 0 = failed)",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "aiops-prometheus" },
+      "targets": [{ "refId": "A", "expr": "probe_success{job=\"was_health\"}", "legendFormat": "{{instance}}" }],
+      "fieldConfig": { "defaults": { "min": 0, "max": 1, "decimals": 0, "custom": { "lineInterpolation": "stepAfter" } } }
+    }
+  ]
+}

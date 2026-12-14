@@ -37,3 +37,11 @@ output "storage" {
     postgres_data_volume_id = module.storage.postgres_data_volume_id
   }
 }
+
+output "observability" {
+  description = "WAS probe target and monitoring host for Session Manager"
+  value = {
+    instance_id = module.observability.instance_id
+    probe_url   = module.observability.probe_url
+  }
+}

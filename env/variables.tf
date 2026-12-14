@@ -68,3 +68,10 @@ variable "postgres_data_volume_size_gib" {
   default     = 20
   nullable    = false
 }
+
+variable "observability_enabled" {
+  type        = bool
+  description = "Deploy WAS monitoring after the Compute runtime is enabled"
+  default     = false
+  nullable    = false
+}

@@ -15,6 +15,9 @@ app_image_tag = null
 storage_ami_ids               = null
 postgres_data_volume_size_gib = 20
 
+# Compute의 WAS가 준비된 뒤 모니터링을 켠다.
+observability_enabled = false
+
 tags = {
   Project   = "aiops"
   Owner     = "CHANGE-ME"
