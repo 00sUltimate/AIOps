@@ -8,23 +8,34 @@ on:
 permissions:
   contents: read
 
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  AWS_EC2_METADATA_DISABLED: "true"
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.9.8
-      - run: terraform fmt -check -recursive
-      # 자격증명이 없으므로 plan · apply 는 돌리지 않는다
-      - name: validate (env)
-        working-directory: env
-        run: |
-          terraform init -backend=false
-          terraform validate
-      - name: validate (bootstrap)
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive
+      - name: Validate bootstrap
         working-directory: bootstrap
         run: |
-          terraform init -backend=false
+          terraform init -backend=false -input=false -lockfile=readonly
           terraform validate
+      - name: Validate env
+        working-directory: env
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+      - name: Test modules with mocked AWS
+        working-directory: env
+        run: terraform test -no-color
