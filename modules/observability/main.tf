@@ -1,5 +1,5 @@
 locals {
-  probe_url = var.alb_dns_name == null ? null : "http://${var.alb_dns_name}/health"
+  probe_url = var.alb_dns_name == null ? null : "http://${var.alb_dns_name}${var.app_health_path}"
   web_ports = var.enabled ? toset(["80", "443"]) : toset([])
   bootstrap = var.enabled && local.probe_url != null ? replace(templatefile("${path.module}/bootstrap.sh.tftpl", {
     prometheus_config = templatefile("${path.module}/config/prometheus.yml.tftpl", { probe_url = local.probe_url })

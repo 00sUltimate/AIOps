@@ -75,3 +75,21 @@ variable "observability_enabled" {
   default     = false
   nullable    = false
 }
+
+variable "existing_ecr_repository_name" {
+  type        = string
+  description = "Existing same-account ECR repository to read. Null keeps the managed repository."
+  default     = null
+}
+
+variable "app_health_path" {
+  type        = string
+  description = "HTTP path for application health checks"
+  default     = "/health"
+  nullable    = false
+
+  validation {
+    condition     = length(var.app_health_path) <= 1024 && can(regex("^/[A-Za-z0-9_./-]*$", var.app_health_path))
+    error_message = "Use an absolute path such as /health or /healthz."
+  }
+}

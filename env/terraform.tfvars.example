@@ -7,8 +7,11 @@ network_vpc_cidr = "10.42.0.0/16"
 # 고정할 경우 배포 리전의 AZ ID 두 개를 지정한다.
 # network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
 
-app_port = 8080
-# 첫 배포에서는 null을 유지하고 이미지를 올린 뒤 태그를 입력한다.
+# 팀에서 사용하는 기존 저장소를 조회한다. 임시 WAS를 위한 신규 저장소는 README 참고.
+existing_ecr_repository_name = "tripadvisor/was-api"
+app_port                     = 8080
+app_health_path              = "/healthz"
+# DB 연결 및 시크릿을 준비한 후 백엔드의 커밋 태그를 지정한다.
 app_image_tag = null
 
 # PostgreSQL과 PgBouncer용 AMI를 각각 준비한 뒤 지정한다.

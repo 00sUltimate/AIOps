@@ -1,8 +1,17 @@
 locals {
-  deploy_app = var.app_image_tag != null
+  deploy_app     = var.app_image_tag != null
+  use_existing   = var.existing_ecr_repository_name != null
+  repository_url = local.use_existing ? data.aws_ecr_repository.existing[0].repository_url : aws_ecr_repository.app[0].repository_url
+}
+
+moved {
+  from = aws_ecr_repository.app
+  to   = aws_ecr_repository.app[0]
 }
 
 resource "aws_ecr_repository" "app" {
+  count = local.use_existing ? 0 : 1
+
   name                 = "${var.name}-was"
   image_tag_mutability = "IMMUTABLE"
 
@@ -11,11 +20,20 @@ resource "aws_ecr_repository" "app" {
   }
 
   tags = merge(var.tags, { Name = "${var.name}-was" })
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+data "aws_ecr_repository" "existing" {
+  count = local.use_existing ? 1 : 0
+  name  = var.existing_ecr_repository_name
 }
 
 data "aws_ecr_image" "app" {
   count = local.deploy_app ? 1 : 0
 
-  repository_name = aws_ecr_repository.app.name
+  repository_name = local.use_existing ? data.aws_ecr_repository.existing[0].name : aws_ecr_repository.app[0].name
   image_tag       = var.app_image_tag
 }

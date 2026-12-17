@@ -56,7 +56,7 @@ run "registry_before_first_image" {
 
   assert {
     condition = (
-      aws_ecr_repository.app.image_tag_mutability == "IMMUTABLE" &&
+      aws_ecr_repository.app[0].image_tag_mutability == "IMMUTABLE" &&
       output.repository_url != null && output.alb_dns_name == null &&
       length(aws_ecs_service.app) == 0 && length(aws_autoscaling_group.ecs) == 0 && length(aws_lb.app) == 0
     )

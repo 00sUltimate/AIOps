@@ -56,11 +56,29 @@ variable "app_port" {
 
 variable "app_image_tag" {
   type        = string
-  description = "Existing image tag in the app ECR repository. Null creates the registry before the runtime."
+  description = "Existing image tag in the app ECR repository. Null disables the ECS runtime."
   default     = null
 
   validation {
     condition     = var.app_image_tag == null ? true : can(regex("^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$", var.app_image_tag))
     error_message = "app_image_tag must be null or a valid Docker image tag."
+  }
+}
+
+variable "existing_ecr_repository_name" {
+  type        = string
+  description = "Existing same-account ECR repository to read. Null keeps the managed repository."
+  default     = null
+}
+
+variable "app_health_path" {
+  type        = string
+  description = "HTTP path for application health checks"
+  default     = "/health"
+  nullable    = false
+
+  validation {
+    condition     = length(var.app_health_path) <= 1024 && can(regex("^/[A-Za-z0-9_./-]*$", var.app_health_path))
+    error_message = "Use an absolute path such as /health or /healthz."
   }
 }
