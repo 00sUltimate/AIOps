@@ -48,9 +48,22 @@ def review(plan, digest):
         print(f"digest={digest}", file=output)
 
 
+def require_approval(environment):
+    for rule in environment.get("protection_rules", []):
+        if (rule["type"] == "required_reviewers" and rule.get("reviewers")
+                and rule.get("prevent_self_review")):
+            return
+    raise SystemExit("Configure required reviewers and prevent self-review on aiops-apply.")
+
+
 def main(mode):
     if mode not in ("plan", "apply") or required("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("Only main can deploy.")
+    if mode == "apply" or os.environ.get("REQUEST_APPLY") == "true":
+        protection = subprocess.check_output(
+            ["gh", "api", "repos/{owner}/{repo}/environments/aiops-apply"], text=True
+        )
+        require_approval(json.loads(protection))
     account = required("PROJECT_ACCOUNT")
     if not re.fullmatch(r"[0-9]{12}", account):
         raise SystemExit("Invalid project account")

@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -48,6 +49,8 @@ jobs:
       - id: deploy
         env:
           TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_APPLY: ${{ inputs.apply }}
         run: python3 scripts/deploy.py plan
 
   apply:
