@@ -17,3 +17,13 @@ output "scale_out_asg_name" {
   description = "Second-AZ worker group, initially at zero capacity"
   value       = local.deploy_app ? aws_autoscaling_group.ecs["scale-out"].name : null
 }
+
+output "service_name" {
+  description = "ECS service to verify after a WAS deployment"
+  value       = one(aws_ecs_service.app[*].name)
+}
+
+output "task_definition_arn" {
+  description = "Expected task definition revision even if ECS falls back to an older revision"
+  value       = one(aws_ecs_task_definition.app[*].arn)
+}

@@ -6,10 +6,13 @@
 AIOps/
 ├── .github/
 │   ├── workflows/
+│   │   ├── deploy.yml             # 변경 계획·승인 및 WAS 릴리스
 │   │   └── terraform.yml          # Terraform 포맷·구문 검증 및 모듈 테스트 CI
 │   └── pull_request_template.md   # PR 작성 양식
 ├── bootstrap/                    # Terraform 상태 저장소 생성
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
+│   ├── github-oidc.tf             # GitHub 환경별 선택적 IAM 역할
+│   ├── tests/github-oidc.tftest.hcl
 │   ├── main.tf                    # 상태용 S3 버킷·DynamoDB 잠금 테이블
 │   ├── outputs.tf                 # 생성한 버킷·테이블 이름 출력
 │   ├── providers.tf               # AWS 리전·기본 태그 설정
@@ -17,9 +20,11 @@ AIOps/
 │   ├── variables.tf               # 버킷 이름·리전·잠금 테이블·태그 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── docs/
+│   ├── deployment.md              # OIDC, 배포 승인, 복구 운영 절차
 │   └── was-monitoring.md          # WAS 모니터링 및 SSM 접속 절차
 ├── env/                          # 실제 인프라 배포의 루트 모듈
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
+│   ├── was-release.auto.tfvars.json # 검토한 WAS 태그와 다이제스트
 │   ├── backend.hcl.example        # S3 상태 저장 위치·잠금 설정 예시
 │   ├── backend.tf                 # Terraform S3 backend 선언
 │   ├── main.tf                    # 하위 모듈 호출·연결
@@ -73,6 +78,11 @@ AIOps/
 │       ├── outputs.tf
 │       ├── variables.tf
 │       └── versions.tf
+├── scripts/
+│   ├── deploy.py                 # 계획 비교와 승인 후 적용
+│   ├── verify.py                 # ECS 리비전·ALB 상태 확인
+│   ├── test_deploy.py
+│   └── test_verify.py
 ├── .gitignore                    # 상태 파일·실제 tfvars 등 Git 제외
 ├── .pre-commit-config.yaml       # 커밋 전 fmt·validate·TFLint 설정
 ├── .terraform-version            # Terraform 사용 버전: 1.9.8
