@@ -158,6 +158,10 @@ PostgreSQL용 암호화 EBS는 데이터 EC2와 별개로 관리한다. 같은 A
 
 배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 이 출력은 배치 정보다. AMI 제작, 파일시스템 마운트 및 PostgreSQL 데이터 경로 설정, 관리자 접속, DB 계정 초기화, PgBouncer 설정과 SQL 쓰기·읽기 검증은 실제 연동 단계에서 진행한다.
 
+## GitHub Actions 배포 준비
+
+[OIDC 역할과 환경별 승인 설정](docs/deployment.md)을 참고한다. 기본값에서는 인증용 리소스를 생성하지 않는다.
+
 ## 검증
 
 PR 생성·업데이트와 `main` push 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
@@ -170,6 +174,7 @@ terraform -chdir=env init -backend=false -input=false -lockfile=readonly
 terraform -chdir=env validate
 terraform -chdir=bootstrap init -backend=false -input=false -lockfile=readonly
 terraform -chdir=bootstrap validate
+terraform -chdir=bootstrap test -no-color
 terraform -chdir=env test -no-color
 ```
 

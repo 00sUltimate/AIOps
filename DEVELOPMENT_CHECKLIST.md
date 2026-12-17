@@ -70,6 +70,8 @@
 - [x] PR과 main push에서 Terraform fmt, bootstrap·env validate, 다섯 모듈의 모의 테스트를 실행하도록 구성한다.
 - [ ] 백엔드 레포에서 PR 시 애플리케이션 테스트가 실행되는지 확인한다.
 - [x] 기존 ECR을 조회하고 WAS와 모니터링이 동일한 상태 검사 경로를 사용하도록 구성한다.
-- [ ] GitHub Actions의 AWS 인증, 컨테이너 빌드, ECR 업로드, ECS 배포를 구성한다.
+- [x] AIOps의 plan과 apply에 별도 OIDC 역할과 상태 접근 권한을 정의한다.
+- [ ] GitHub 환경 보호 및 실제 AWS 인증을 확인한다.
+- [ ] 백엔드에서 빌드·업로드한 이미지를 ECS에 배포한다.
 - [ ] Terraform `plan` 검토 및 `apply` 실행 시점과 권한을 정한다.
 - [ ] 배포 후 헬스 체크와 실패 시 롤백을 검증한다.
