@@ -22,10 +22,13 @@ output "common" {
 output "compute" {
   description = "ECR repository and ECS runtime endpoints"
   value = {
-    repository_url     = module.compute.repository_url
-    alb_dns_name       = module.compute.alb_dns_name
-    cluster_name       = module.compute.cluster_name
-    scale_out_asg_name = module.compute.scale_out_asg_name
+    repository_url      = module.compute.repository_url
+    alb_dns_name        = module.compute.alb_dns_name
+    cluster_name        = module.compute.cluster_name
+    service_name        = module.compute.service_name
+    task_definition_arn = module.compute.task_definition_arn
+    health_path         = var.app_health_path
+    scale_out_asg_name  = module.compute.scale_out_asg_name
   }
 }
 
