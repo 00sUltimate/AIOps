@@ -101,7 +101,19 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 
 ## Compute 첫 배포
 
-배포 경로는 `ECR 이미지 → ECS 태스크 → ALB`다. ECS를 실행하는 EC2는 첫 번째 AZ의 app private 서브넷에서 한 대로 시작한다. 두 번째 AZ에도 시작 템플릿을 사용하는 별도 확장 그룹을 만들고 EC2는 0대로 둔다. 두 public 서브넷에 붙은 ALB가 HTTP 요청을 ECS 태스크의 사설 IP로 전달하고 같은 앱 포트의 `/health`를 검사한다.
+배포 경로는 `ECR 이미지 → ECS 태스크 → ALB`다. ECS를 실행하는 EC2는 첫 번째 AZ의 app private 서브넷에서 한 대로 시작한다. 두 번째 AZ에도 시작 템플릿을 사용하는 별도 확장 그룹을 만들고 EC2는 0대로 둔다. 두 public 서브넷에 붙은 ALB가 HTTP 요청을 ECS 태스크의 사설 IP로 전달하고 같은 앱 포트의 `app_health_path`를 검사한다.
+
+### 팀 백엔드 연결
+
+`env/terraform.tfvars.example`은 서울의 기존 `tripadvisor/was-api` 저장소, 포트 8080, `/healthz`를 사용한다. Terraform은 이 저장소의 정보를 읽기만 한다. 저장소와 이미지를 생성하거나 삭제하는 권한은 필요하지 않다. `app_image_tag = null`이면 저장소만 조회하고 Compute의 런타임은 만들지 않는다. 다른 모듈은 별도로 적용되므로 전체 plan을 먼저 확인한다.
+
+1. 백엔드에서 Linux AMD64 이미지의 정확한 커밋 태그와 포트, DB 연결 및 JWT 시크릿 등 필수 실행 설정을 확인한다. 현재 태스크에는 PORT만 전달하며 비밀 값은 저장소에 커밋하지 않는다. 실행 설정이 준비되기 전까지 태그를 비워 둔다.
+2. 배포할 때는 `latest` 대신 커밋 태그를 지정한다. Terraform이 ECR에서 조회한 다이제스트로 태스크 이미지를 고정한다. 태그가 바뀌면 다음 plan에서 다른 이미지가 선택될 수 있다.
+3. ALB와 모니터링은 동일한 `app_health_path`를 사용한다. 헬스 체크 변경 시 모니터링 EC2 교체 여부를 확인한다.
+
+### 임시 WAS 실습
+
+아직 저장소가 없는 독립 환경에서는 `existing_ecr_repository_name = null`, `app_health_path = "/health"`로 아래 절차를 따른다. Terraform 관리 저장소에는 삭제 보호를 적용한다. 이미 관리하는 저장소가 있다면 외부 모드로 전환하기 전에 상태 이관 계획을 세운다. 기존 리소스 주소는 `moved`로 유지한다.
 
 **`examples/temporary-was`는 ALB와 ECS 사이의 연결을 확인하기 위한 임시 WAS다.** `/`는 서비스 식별용 JSON을, `/health`는 HTTP 200을 반환한다. 나중에 실제 애플리케이션을 새 태그로 같은 ECR에 올려 전환한다. 실제 이미지도 Linux `amd64`에서 실행되고 `app_port`와 `/health`에 응답해야 한다.
 

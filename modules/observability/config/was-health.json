@@ -8,7 +8,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "WAS /health",
+      "title": "WAS health check",
       "gridPos": { "h": 5, "w": 12, "x": 0, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "aiops-prometheus" },
       "targets": [{ "refId": "A", "expr": "probe_success{job=\"was_health\"}", "instant": true, "range": false }],

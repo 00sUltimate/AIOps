@@ -21,7 +21,7 @@ resource "aws_ecs_task_definition" "app" {
 
   container_definitions = jsonencode([{
     name      = "was"
-    image     = "${aws_ecr_repository.app.repository_url}@${data.aws_ecr_image.app[0].image_digest}"
+    image     = "${local.repository_url}@${data.aws_ecr_image.app[0].image_digest}"
     essential = true
     environment = [{
       name  = "PORT"
