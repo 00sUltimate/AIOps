@@ -80,3 +80,20 @@ run "private_monitoring_probes_was_through_alb" {
     error_message = "Use the Compute ALB as the probe target and expose Grafana only on the monitoring host's loopback interface."
   }
 }
+
+run "probe_tripadvisor_health" {
+  module {
+    source = "../modules/observability"
+  }
+
+  variables {
+    enabled         = true
+    alb_dns_name    = "was-example.ap-northeast-2.elb.amazonaws.com"
+    app_health_path = "/healthz"
+  }
+
+  assert {
+    condition     = output.probe_url == "http://was-example.ap-northeast-2.elb.amazonaws.com/healthz" && strcontains(local.bootstrap, output.probe_url)
+    error_message = "The probe must use the same health endpoint as the WAS load balancer."
+  }
+}

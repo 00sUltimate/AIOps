@@ -7,8 +7,8 @@ mock_provider "aws" {
     defaults = { value = "ami-0123456789abcdef0" }
   }
 
-  mock_resource "aws_ecr_repository" {
-    defaults = { repository_url = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/aiops-was" }
+  mock_data "aws_ecr_repository" {
+    defaults = { repository_url = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/was-api" }
   }
 
   mock_data "aws_ecr_image" {
@@ -50,6 +50,8 @@ variables {
 }
 
 run "registry_before_first_image" {
+  command = plan
+
   module {
     source = "../modules/compute"
   }
@@ -57,7 +59,7 @@ run "registry_before_first_image" {
   assert {
     condition = (
       aws_ecr_repository.app[0].image_tag_mutability == "IMMUTABLE" &&
-      output.repository_url != null && output.alb_dns_name == null &&
+      aws_ecr_repository.app[0].name == "aiops-was" && output.alb_dns_name == null &&
       length(aws_ecs_service.app) == 0 && length(aws_autoscaling_group.ecs) == 0 && length(aws_lb.app) == 0
     )
     error_message = "Before the first image, the compute module must provision the registry without starting the runtime."
@@ -70,7 +72,8 @@ run "deploy_was_from_ecr" {
   }
 
   variables {
-    app_image_tag = "temporary-was-v1"
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "temporary-was-v1"
   }
 
   assert {
@@ -104,5 +107,49 @@ run "deploy_was_from_ecr" {
       startswith(one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).image, "${output.repository_url}@sha256:")
     )
     error_message = "The public ALB must forward to the private ECS task IP and health-check the container's configured application port."
+  }
+}
+
+run "existing_repository_without_runtime" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+  }
+
+  assert {
+    condition = (
+      length(aws_ecr_repository.app) == 0 &&
+      length(data.aws_ecr_image.app) == 0 &&
+      length(aws_ecs_service.app) == 0 &&
+      endswith(output.repository_url, "/tripadvisor/was-api")
+    )
+    error_message = "Reading an existing repository must not create a registry or start ECS without an image."
+  }
+}
+
+run "deploy_existing_was" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270"
+    app_health_path              = "/healthz"
+    app_port                     = 8080
+  }
+
+  assert {
+    condition = (
+      length(aws_ecr_repository.app) == 0 &&
+      data.aws_ecr_image.app[0].repository_name == "tripadvisor/was-api" &&
+      data.aws_ecr_image.app[0].image_tag == var.app_image_tag &&
+      one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).image == "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/was-api@${data.aws_ecr_image.app[0].image_digest}" &&
+      one(aws_lb_target_group.app[0].health_check).path == "/healthz"
+    )
+    error_message = "ECS must pin the selected external image by digest and check the actual application path."
   }
 }
