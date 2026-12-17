@@ -148,14 +148,17 @@ PostgreSQL용 암호화 EBS는 데이터 EC2와 별개로 관리한다. 같은 A
 
 ## 검증
 
-아래 명령은 AWS 로그인이나 상태 버킷 없이 Terraform 구성과 포맷을 확인한다. 최초 `init`에서는 Provider를 내려받는다.
+PR 생성·업데이트와 `main` push 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
+
+`env/tests/`의 Network, Common, Compute, Storage, Observability 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive
-terraform -chdir=env init -backend=false
+terraform -chdir=env init -backend=false -input=false -lockfile=readonly
 terraform -chdir=env validate
-terraform -chdir=env test
-terraform -chdir=bootstrap init -backend=false
+terraform -chdir=bootstrap init -backend=false -input=false -lockfile=readonly
 terraform -chdir=bootstrap validate
-pre-commit run -a
+terraform -chdir=env test -no-color
 ```
+
+실패한 경우 Actions 로그의 테스트 파일명, `run` 이름과 실패한 조건을 확인한다. Compute만 실행할 때 Windows에서는 `terraform -chdir=env test -filter=tests\compute.tftest.hcl`, Linux에서는 `terraform -chdir=env test -filter=tests/compute.tftest.hcl`을 사용한다. 필터 경로가 다르면 0건으로 종료할 수 있으므로 통과 건수도 확인한다. 로컬에서 커밋 전 검사를 모두 실행하려면 `pre-commit run -a`를 사용한다.
