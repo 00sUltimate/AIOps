@@ -137,7 +137,8 @@ run "deploy_existing_was" {
 
   variables {
     existing_ecr_repository_name = "tripadvisor/was-api"
-    app_image_tag                = "bd365270"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
+    expected_image_digest        = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     app_health_path              = "/healthz"
     app_port                     = 8080
   }
@@ -152,4 +153,20 @@ run "deploy_existing_was" {
     )
     error_message = "ECS must pin the selected external image by digest and check the actual application path."
   }
+}
+
+run "reject_changed_digest" {
+  command = plan
+
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
+    expected_image_digest        = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  expect_failures = [data.aws_ecr_image.app[0]]
 }

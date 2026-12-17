@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -30,3 +32,36 @@ class ReviewTests(unittest.TestCase):
         for invalid in [[], [dict(rule, prevent_self_review=False)], [dict(rule, reviewers=[])]]:
             with self.assertRaises(SystemExit):
                 deploy.require_approval({"protection_rules": invalid})
+
+
+class ReleaseTests(unittest.TestCase):
+    config = {"existing_ecr_repository_name": "tripadvisor/was-api", "app_health_path": "/healthz"}
+    release = {"tag": "a" * 40, "digest": "sha256:" + "b" * 64}
+
+    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "pull_request"})
+    def test_tracked_release(self):
+        data = json.loads(Path("env/was-release.auto.tfvars.json").read_text())
+        self.assertEqual(set(data), {"was_release"})
+        deploy.check_release(self.config, data["was_release"])
+
+    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "push"})
+    def test_only_versioned_backend_images(self):
+        deploy.check_release(self.config, self.release)
+        for invalid in [None, dict(self.release, tag="latest"), dict(self.release, digest="stale")]:
+            with self.assertRaises(SystemExit):
+                deploy.check_release(self.config, invalid)
+        for invalid in [dict(self.config, app_image_tag="old"),
+                        dict(self.config, existing_ecr_repository_name="other")]:
+            with self.assertRaises(SystemExit):
+                deploy.check_release(invalid, self.release)
+
+    def test_automatic_scope(self):
+        def plan(address, actions):
+            return {"resource_changes": [{"address": address, "change": {"actions": actions}}]}
+
+        deploy.check_release_scope(plan("module.compute.aws_ecs_service.app[0]", ["update"]))
+        deploy.check_release_scope(plan("module.compute.aws_ecs_task_definition.app[0]", ["delete", "create"]))
+        for other in [plan("module.network.aws_vpc.this", ["delete"]),
+                      plan("module.compute.aws_ecs_service.app[0]", ["delete", "create"])]:
+            with self.assertRaises(SystemExit):
+                deploy.check_release_scope(other)

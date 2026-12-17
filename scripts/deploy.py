@@ -56,6 +56,36 @@ def require_approval(environment):
     raise SystemExit("Configure required reviewers and prevent self-review on aiops-apply.")
 
 
+def check_release(config, release):
+    if "was_release" in config:
+        raise SystemExit("Set was_release only in the reviewed release file.")
+    if release is None:
+        if os.environ.get("GITHUB_EVENT_NAME") == "push":
+            raise SystemExit("Automatic deployment needs a release.")
+        return
+    if (not isinstance(release, dict)
+            or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(release.get("tag")))
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(release.get("digest")))
+            or config.get("existing_ecr_repository_name") != "tripadvisor/was-api"
+            or config.get("app_image_tag") is not None
+            or config.get("app_health_path") != "/healthz"
+            or config.get("app_port", 8080) != 8080):
+        raise SystemExit("Check WAS release, repository, port, health path and null app_image_tag.")
+
+
+def check_release_scope(plan):
+    allowed = {
+        "module.compute.aws_ecs_task_definition.app[0]": [["delete", "create"], ["create", "delete"]],
+        "module.compute.aws_ecs_service.app[0]": [["update"]],
+    }
+    for resource in plan.get("resource_changes", []):
+        actions = resource["change"]["actions"]
+        if actions in (["no-op"], ["read"]):
+            continue
+        if actions not in allowed.get(resource["address"], []):
+            raise SystemExit("Non-release changes detected. Review them in a manual run.")
+
+
 def main(mode):
     if mode not in ("plan", "apply") or required("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("Only main can deploy.")
@@ -71,6 +101,8 @@ def main(mode):
     config = json.loads(required("TFVARS_JSON"))
     if config.get("aws_account_id") != account or config.get("region") != region:
         raise SystemExit("Check the project account and Seoul region in TFVARS_JSON.")
+    release = json.loads(Path("env/was-release.auto.tfvars.json").read_text())["was_release"]
+    check_release(config, release)
     backend = [
         f"bucket={required('STATE_BUCKET')}", f"dynamodb_table={required('LOCK_TABLE')}",
         f"region={region}", f'allowed_account_ids=["{account}"]',
@@ -85,6 +117,8 @@ def main(mode):
         terraform("plan", "-input=false", "-lock-timeout=2m", "-no-color",
                   f"-var-file={variables}", f"-out={saved}", capture=True)
         plan = json.loads(terraform("show", "-json", str(saved), capture=True))
+        if os.environ.get("GITHUB_EVENT_NAME") == "push":
+            check_release_scope(plan)
         digest = fingerprint(plan, backend)
         if mode == "plan":
             review(plan, digest)

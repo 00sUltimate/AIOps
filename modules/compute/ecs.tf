@@ -8,6 +8,8 @@ resource "aws_ecs_cluster" "app" {
 resource "aws_ecs_task_definition" "app" {
   count = local.deploy_app ? 1 : 0
 
+  # Keep the last completed revision available for ECS circuit breaker rollback.
+  skip_destroy             = true
   family                   = "${var.name}-was"
   network_mode             = "awsvpc"
   requires_compatibilities = ["EC2"]
