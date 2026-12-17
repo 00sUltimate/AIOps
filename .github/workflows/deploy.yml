@@ -1,0 +1,78 @@
+name: Reviewed infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply after approval in aiops-apply
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: aiops-terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  PROJECT_ACCOUNT: ${{ vars.PROJECT_ACCOUNT }}
+  STATE_BUCKET: ${{ vars.STATE_BUCKET }}
+  LOCK_TABLE: ${{ vars.LOCK_TABLE }}
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.repository == '00sUltimate/AIOps'
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.deploy.outputs.digest }}
+    timeout-minutes: 45
+    environment: aiops-plan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@56679e1868ea189f7c467cc2e6a5aa126e4a9ec4 # v6
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: arn:aws:iam::${{ vars.PROJECT_ACCOUNT }}:role/aiops-terraform-plan
+          allowed-account-ids: ${{ vars.PROJECT_ACCOUNT }}
+          role-session-name: aiops-plan-${{ github.run_id }}
+      - id: deploy
+        env:
+          TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
+        run: python3 scripts/deploy.py plan
+
+  apply:
+    needs: plan
+    if: inputs.apply && needs.plan.outputs.digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: aiops-apply
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@56679e1868ea189f7c467cc2e6a5aa126e4a9ec4 # v6
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: arn:aws:iam::${{ vars.PROJECT_ACCOUNT }}:role/aiops-terraform-apply
+          allowed-account-ids: ${{ vars.PROJECT_ACCOUNT }}
+          role-session-name: aiops-apply-${{ github.run_id }}
+      - id: deploy
+        env:
+          TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: python3 scripts/deploy.py apply
