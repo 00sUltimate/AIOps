@@ -67,7 +67,8 @@
 
 ## 7. CI/CD 완성
 
-- [ ] PR에서 Terraform 검증과 애플리케이션 테스트를 실행한다.
+- [x] PR과 main push에서 Terraform fmt, bootstrap·env validate, 다섯 모듈의 모의 테스트를 실행하도록 구성한다.
+- [ ] 백엔드 레포에서 PR 시 애플리케이션 테스트가 실행되는지 확인한다.
 - [ ] GitHub Actions의 AWS 인증, 컨테이너 빌드, ECR 업로드, ECS 배포를 구성한다.
 - [ ] Terraform `plan` 검토 및 `apply` 실행 시점과 권한을 정한다.
 - [ ] 배포 후 헬스 체크와 실패 시 롤백을 검증한다.

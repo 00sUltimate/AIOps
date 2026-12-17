@@ -6,7 +6,7 @@
 AIOps/
 ├── .github/
 │   ├── workflows/
-│   │   └── terraform.yml          # Terraform 포맷·구문 검증 CI
+│   │   └── terraform.yml          # Terraform 포맷·구문 검증 및 모듈 테스트 CI
 │   └── pull_request_template.md   # PR 작성 양식
 ├── bootstrap/                    # Terraform 상태 저장소 생성
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
