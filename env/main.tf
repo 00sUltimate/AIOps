@@ -21,7 +21,8 @@ module "compute" {
   app_instance_profile_name    = module.common.app_instance_profile_name
   app_instance_role_name       = module.common.app_instance_role_name
   app_port                     = var.app_port
-  app_image_tag                = var.app_image_tag
+  app_image_tag                = var.was_release == null ? var.app_image_tag : var.was_release.tag
+  expected_image_digest        = try(var.was_release.digest, null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
   app_health_path              = var.app_health_path
 }
