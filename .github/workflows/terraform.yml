@@ -31,6 +31,9 @@ jobs:
         run: |
           terraform init -backend=false -input=false -lockfile=readonly
           terraform validate
+      - name: Test bootstrap with mocked AWS
+        working-directory: bootstrap
+        run: terraform test -no-color
       - name: Validate env
         working-directory: env
         run: |
