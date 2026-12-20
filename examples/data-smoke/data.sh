@@ -29,6 +29,12 @@ run() { docker run -d --pull never --network db "$@"; }
 retry() {
     for attempt in {1..45}; do
         if "$@"; then return 0; fi
+        if (( attempt == 5 )); then
+            mark WAIT "$phase"
+            docker ps -a --format '{{.Names}} {{.State}}' | while read -r name state; do
+                mark CONTAINER "$name" "$state"
+            done
+        fi
         sleep 2
     done
     return 1

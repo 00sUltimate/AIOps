@@ -26,7 +26,7 @@ Terraform 1.9.8, Git, AWS CLI와 대상 계정의 임시 자격 증명을 준비
 
 ```bash
 terraform init -lockfile=readonly
-git -C ../../../DockerSource archive --format=tar.gz \
+git -C ../../../DockerSource -c core.autocrlf=false archive --format=tar.gz \
   --output=../AIOps/examples/data-smoke/.terraform/source.tar.gz \
   14275fde1d58c363a0cb4c2193a7d392acafc3b1 postgres pgbouncer redis mongodb nginx
 terraform validate

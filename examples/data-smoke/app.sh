@@ -1,7 +1,10 @@
 phase=source
 mkdir -p /root/build /root/export
 cd /root/build
-printf %s '@SOURCE@' | base64 -d | tar xz
+printf %s '@SOURCE@' | base64 -d | tar xzp
+# Windows Git may convert checkout text even in an archive. Keep executable scripts usable by non-root users.
+find . -type f -exec sed -i 's/\r$//' {} +
+chmod 755 */*.sh
 images=()
 for image in postgres pgbouncer redis nginx mongodb; do
     phase="build-$image"
