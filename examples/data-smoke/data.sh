@@ -75,13 +75,36 @@ test "$(cache GET smoke)" = 42
 test "$(cache TTL smoke)" -gt 0
 mark OK redis
 
-phase=mongodb
-run --name mongo -e MONGO_REPLSET=rs0 -e MONGO_RS_MEMBERS=mongo:27017 \
-    -e MONGO_INITDB_ROOT_USERNAME=admin -e MONGO_INITDB_ROOT_PASSWORD \
-    -e MONGO_MONITOR_USER=monitor -e MONGO_MONITOR_PASSWORD \
+phase=mongo-start
+mongo_env=(-e MONGO_REPLSET=rs0 -e MONGO_INITDB_ROOT_USERNAME=admin -e MONGO_INITDB_ROOT_PASSWORD)
+run --name mongo "${mongo_env[@]}" \
     -v "$PWD/mongo-keyfile:/run/secrets/mongo-keyfile:ro" smoke/mongodb
-docker exec mongo rs-init.sh
-docker exec mongo mongosh --host mongo --quiet --eval '
+# Use the same separate init process as DockerSource compose. Wait for the network-facing mongod,
+# since the official entrypoint first starts a temporary server on loopback.
+mongo_client() {
+    docker run --rm --pull never --network db "${mongo_env[@]}" \
+        -e MONGO_MONITOR_USER=monitor -e MONGO_MONITOR_PASSWORD -e MONGO_RS_MEMBERS=mongo:27017 \
+        --entrypoint "$1" smoke/mongodb "${@:2}"
+}
+mongo_ready() {
+    if ! docker inspect -f '{{.State.Running}}' mongo | grep -qx true; then
+        reason=$(docker logs mongo 2>&1 | grep -Eio 'keyfile|invalid argument|permission denied|AVX|operation not permitted|not found|read-only file system|bad format|invalid path|invalid security configuration|out of memory' | tail -3 | tr '\n' ' ' || :)
+        mark FAIL mongo-exit "$(docker inspect -f '{{.State.ExitCode}}' mongo)" "$reason"
+        exit 1
+    fi
+    mongo_client mongosh --host mongo --quiet --eval 'if (!db.adminCommand({ping:1}).ok) quit(1)'
+}
+retry mongo_ready
+phase=mongo-init
+for attempt in 1 2 3; do
+    if mongo_client rs-init.sh >init.log 2>&1; then break; fi
+    reason=$(grep -Eio 'Authentication failed|Unauthorized|not authorized|not primary|not yet initialized|does not exist|not found|not reachable|timed out|ECONNREFUSED|Mongo[A-Za-z]*Error|TypeError|SyntaxError|permission denied' init.log | tail -2 | tr '\n' ' ' || :)
+    mark RETRY mongo-init "$reason"
+    if (( attempt == 3 )); then mark FAIL mongo-init; exit 1; fi
+    sleep 4
+done
+phase=mongo-write
+mongo_client mongosh --host mongo --quiet --eval '
     db.getSiblingDB("admin").auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
     if (!db.hello().isWritablePrimary) quit(2);
     const t = db.getSiblingDB("tripadvisor").smoke;

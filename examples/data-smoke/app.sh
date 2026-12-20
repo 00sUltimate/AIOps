@@ -22,8 +22,8 @@ phase=export
 cd /root/export
 docker save -o images.tar "${images[@]}"
 sha256sum images.tar >images.sha256
-python3 -m http.server 8088 --directory /root/export &
-server=$!
+# Keep serving the image bundle until teardown so the data host can be retried without another build.
+nohup python3 -m http.server 8088 --directory /root/export </dev/null &
 mark EXPORTED
 
 phase=client
@@ -38,7 +38,6 @@ probe() {
 }
 for attempt in {1..100}; do
     if probe; then
-        kill "$server"
         mark PASS app
         exit 0
     fi
