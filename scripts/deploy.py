@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from verify import verify
+
 
 def required(name):
     value = os.environ.get(name, "").strip()
@@ -128,6 +130,7 @@ def main(mode):
         ).strip()
         require_match(required("REVIEWED_DIGEST"), digest, head, required("GITHUB_SHA"))
         terraform("apply", "-input=false", "-lock-timeout=2m", str(saved))
+        verify(json.loads(terraform("output", "-json", "compute", capture=True)))
 
 
 if __name__ == "__main__":

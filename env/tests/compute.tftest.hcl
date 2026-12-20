@@ -146,6 +146,11 @@ run "deploy_existing_was" {
   assert {
     condition = (
       length(aws_ecr_repository.app) == 0 &&
+      one(aws_ecs_service.app[0].deployment_circuit_breaker).enable &&
+      one(aws_ecs_service.app[0].deployment_circuit_breaker).rollback &&
+      aws_ecs_task_definition.app[0].skip_destroy &&
+      output.task_definition_arn == aws_ecs_task_definition.app[0].arn &&
+      output.service_name == aws_ecs_service.app[0].name &&
       data.aws_ecr_image.app[0].repository_name == "tripadvisor/was-api" &&
       data.aws_ecr_image.app[0].image_tag == var.app_image_tag &&
       one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).image == "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/was-api@${data.aws_ecr_image.app[0].image_digest}" &&
