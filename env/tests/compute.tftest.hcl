@@ -47,6 +47,11 @@ variables {
   app_instance_profile_name = "aiops-app-ssm"
   app_instance_role_name    = "aiops-app-ssm"
   app_port                  = 8081
+
+  # 로컬 terraform.tfvars의 실제 WAS 설정과 테스트 입력을 분리한다.
+  existing_ecr_repository_name = null
+  app_image_tag                = null
+  app_health_path              = "/health"
 }
 
 run "registry_before_first_image" {
