@@ -82,3 +82,9 @@ variable "app_health_path" {
     error_message = "Use an absolute path such as /health or /healthz."
   }
 }
+
+variable "expected_image_digest" {
+  type        = string
+  description = "Fail before deployment if the ECR tag no longer resolves to this digest"
+  default     = null
+}

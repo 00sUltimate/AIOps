@@ -31,3 +31,19 @@ github_actions = {
 5. 실행 중인 작업은 취소하지 않고 직렬 처리한다. 실패 시 원격 상태와 실제 변경 사항을 먼저 확인하고 새 계획을 만든다. 이전 상태 파일을 덮어쓰지 않는다.
 
 로컬에서 `python -B -m unittest discover -s scripts`로 AWS 연결 없이 배포 전 검사 로직을 실행한다.
+
+
+## WAS 릴리스
+
+백엔드 담당자는 빌드에 성공한 `tripadvisor/was-api`의 전체 커밋 태그와 ECR 다이제스트를 전달한다. OCI 인덱스의 경우 태그에 연결된 최상위 다이제스트를 사용한다. AIOps에서는 Terraform만 태스크 정의와 서비스 버전을 갱신한다.
+
+1. 팀의 `TFVARS_JSON`에는 `existing_ecr_repository_name = "tripadvisor/was-api"`, 포트 8080, 경로 `/healthz`, `app_image_tag = null`에 해당하는 JSON 값을 넣는다. `was_release`는 이 파일에 덮어쓰지 않는다.
+2. 기본 릴리스는 비어 있다. 실제 DB와 JWT 시크릿 주입 및 태스크 시작에 필요한 메모리를 검증하기 전에는 활성화하지 않는다. 권한이 있는 담당자는 다음 명령으로 태그를 검증한다.
+
+```powershell
+aws ecr describe-images --region ap-northeast-2 --repository-name tripadvisor/was-api --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text
+```
+
+3. `env/was-release.auto.tfvars.json`의 `was_release`를 `{"tag":"<전체 커밋 SHA>","digest":"sha256:<64자리 해시>"}` 객체로 바꿔 PR을 올린다. 이 파일은 로컬 Terraform도 자동으로 읽는다. DB·시크릿 준비 후 최초 서비스 생성은 수동 계획과 팀원 승인으로 진행한다.
+4. 첫 배포가 안정화된 뒤 저장소 변수 `WAS_CD_ENABLED=true`를 켜면 이 파일이 main에서 바뀔 때만 릴리스 계획이 자동 실행된다. 승인 전후 모두 ECS 태스크 정의 교체와 서비스 업데이트만 허용한다. 다른 인프라 변경이 섞이면 별도 수동 계획으로 검토한다. 자동 실행에도 팀원 승인이 필요하다.
+5. 이전 태스크 정의는 복구를 위해 남긴다. 롤백 보존 기간을 정한 후 미사용 리비전과 이미지 정리는 별도로 진행한다. 이전에 사용한 태그를 덮어쓰지 않는다.

@@ -93,3 +93,20 @@ variable "app_health_path" {
     error_message = "Use an absolute path such as /health or /healthz."
   }
 }
+
+variable "was_release" {
+  type = object({
+    tag    = string
+    digest = string
+  })
+  description = "Backend commit tag and expected ECR digest, reviewed together in Git."
+  default     = null
+
+  validation {
+    condition = var.was_release == null ? true : (
+      can(regex("^([0-9a-f]{40}|[0-9a-f]{64})$", var.was_release.tag)) &&
+      can(regex("^sha256:[0-9a-f]{64}$", var.was_release.digest))
+    )
+    error_message = "A release needs a full commit tag and an expected SHA-256 digest."
+  }
+}

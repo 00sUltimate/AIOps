@@ -1,6 +1,9 @@
 name: Reviewed infrastructure
 
 on:
+  push:
+    branches: [main]
+    paths: [env/was-release.auto.tfvars.json]
   workflow_dispatch:
     inputs:
       apply:
@@ -26,7 +29,9 @@ env:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' && github.repository == '00sUltimate/AIOps'
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == '00sUltimate/AIOps' &&
+      (github.event_name == 'workflow_dispatch' || vars.WAS_CD_ENABLED == 'true')
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.deploy.outputs.digest }}
@@ -50,12 +55,12 @@ jobs:
         env:
           TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
           GH_TOKEN: ${{ github.token }}
-          REQUEST_APPLY: ${{ inputs.apply }}
+          REQUEST_APPLY: ${{ inputs.apply || github.event_name == 'push' }}
         run: python3 scripts/deploy.py plan
 
   apply:
     needs: plan
-    if: inputs.apply && needs.plan.outputs.digest != ''
+    if: (inputs.apply || github.event_name == 'push') && needs.plan.outputs.digest != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: aiops-apply

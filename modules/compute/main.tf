@@ -36,4 +36,15 @@ data "aws_ecr_image" "app" {
 
   repository_name = local.use_existing ? data.aws_ecr_repository.existing[0].name : aws_ecr_repository.app[0].name
   image_tag       = var.app_image_tag
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_image_digest == null || var.existing_ecr_repository_name == "tripadvisor/was-api"
+      error_message = "Reviewed WAS releases must use tripadvisor/was-api."
+    }
+    postcondition {
+      condition     = var.expected_image_digest == null || self.image_digest == var.expected_image_digest
+      error_message = "The ECR tag changed or the release digest is wrong. Review the image before deployment."
+    }
+  }
 }
