@@ -20,7 +20,7 @@ resource "aws_lb_target_group" "app" {
 
   health_check {
     protocol = "HTTP"
-    path     = "/health"
+    path     = var.app_health_path
     matcher  = "200"
   }
 

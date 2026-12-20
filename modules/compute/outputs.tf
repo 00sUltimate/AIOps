@@ -1,6 +1,6 @@
 output "repository_url" {
   description = "Push application images to this ECR repository"
-  value       = aws_ecr_repository.app.repository_url
+  value       = local.repository_url
 }
 
 output "alb_dns_name" {
