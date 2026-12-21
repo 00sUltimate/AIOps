@@ -1,0 +1,75 @@
+#!/bin/bash
+set -euo pipefail
+install -d -m 0755 /opt/aiops-proxy
+cd /opt/aiops-proxy
+cat > settings.json <<'SETTINGS'
+${settings}
+SETTINGS
+cat > proxy.py <<'PYTHON'
+${proxy}
+PYTHON
+cat > haproxy.cfg <<'HAPROXY'
+${haproxy}
+HAPROXY
+chmod 0644 settings.json proxy.py haproxy.cfg
+
+cat > /etc/systemd/system/aiops-haproxy.service <<'UNIT'
+[Unit]
+Description=Patroni primary routing and proxy readiness
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=haproxy
+Group=haproxy
+RuntimeDirectory=aiops-haproxy
+RuntimeDirectoryMode=0700
+ExecStart=/usr/sbin/haproxy -db -f /opt/aiops-proxy/haproxy.cfg
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/aiops-discovery.service <<'UNIT'
+[Unit]
+Description=Refresh private PostgreSQL ASG addresses
+After=aiops-haproxy.service
+Wants=aiops-haproxy.service
+StartLimitIntervalSec=0
+
+[Service]
+User=haproxy
+Group=haproxy
+ExecStart=/usr/bin/python3 /opt/aiops-proxy/proxy.py discover
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/aiops-pool.service <<'UNIT'
+[Unit]
+Description=PgBouncer TLS transaction pool
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=pgbouncer
+Group=pgbouncer
+RuntimeDirectory=aiops-pool
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/python3 /opt/aiops-proxy/proxy.py pool
+ExecStart=/usr/bin/env pgbouncer /run/aiops-pool/pgbouncer.ini
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aiops-haproxy.service aiops-discovery.service aiops-pool.service

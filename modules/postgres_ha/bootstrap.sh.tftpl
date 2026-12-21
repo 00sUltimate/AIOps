@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+install -d -m 0755 /opt/postgres-ha
+cd /opt/postgres-ha
+cat > settings.json <<'SETTINGS'
+${settings}
+SETTINGS
+cat > configure.py <<'PYTHON'
+${configure}
+PYTHON
+chmod 0755 configure.py
+install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/patroni
+
+cat > /etc/systemd/system/aiops-patroni.service <<'UNIT'
+[Unit]
+Description=PostgreSQL managed by Patroni
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=postgres
+Group=postgres
+ExecStartPre=+/usr/bin/python3 /opt/postgres-ha/configure.py
+ExecStart=/usr/bin/env patroni /run/postgres-ha/patroni.json
+KillMode=process
+TimeoutStopSec=120
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now aiops-patroni.service
