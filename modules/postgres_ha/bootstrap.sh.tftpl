@@ -8,10 +8,7 @@ SETTINGS
 cat > configure.py <<'PYTHON'
 ${configure}
 PYTHON
-cat > writer.sh <<'WRITER'
-${writer}
-WRITER
-chmod 0755 configure.py writer.sh
+chmod 0755 configure.py
 install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/patroni
 
 cat > /etc/systemd/system/aiops-patroni.service <<'UNIT'
@@ -35,23 +32,5 @@ RestartSec=10
 WantedBy=multi-user.target
 UNIT
 
-cat > /etc/systemd/system/aiops-writer.service <<'UNIT'
-[Unit]
-Description=Local PgBouncer for the current Patroni leader
-After=aiops-patroni.service
-Wants=aiops-patroni.service
-PartOf=aiops-patroni.service
-StartLimitIntervalSec=0
-
-[Service]
-User=pgbouncer
-Group=pgbouncer
-ExecStart=/opt/postgres-ha/writer.sh
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-UNIT
 systemctl daemon-reload
-systemctl enable --now aiops-patroni.service aiops-writer.service
+systemctl enable --now aiops-patroni.service

@@ -1,5 +1,5 @@
 resource "aws_security_group" "ha" {
-  for_each    = toset(["writer", "db", "secrets"])
+  for_each    = toset(["writer", "proxy", "db", "secrets", "discovery"])
   vpc_id      = var.vpc_id
   name_prefix = "${local.scope}-${each.key}-"
   tags        = { Name = "${local.scope}-${each.key}" }
@@ -12,8 +12,12 @@ locals {
   })
   paths = {
     app_writer  = { from = "app", to = "writer", port = 6432 }
-    pool        = { from = "writer", to = "db", port = 6432 }
-    leader      = { from = "writer", to = "db", port = 8008 }
+    pool        = { from = "writer", to = "proxy", port = 6432 }
+    ready       = { from = "writer", to = "proxy", port = 8404 }
+    sql         = { from = "proxy", to = "db", port = 5432 }
+    leader      = { from = "proxy", to = "db", port = 8008 }
+    discovery   = { from = "proxy", to = "discovery", port = 443 }
+    proxy_creds = { from = "proxy", to = "secrets", port = 443 }
     replication = { from = "db", to = "db", port = 5432 }
     patroni     = { from = "db", to = "db", port = 8008 }
     etcd        = { from = "db", to = "etcd", port = 2379 }

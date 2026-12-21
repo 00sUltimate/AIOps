@@ -40,17 +40,22 @@ resource "aws_vpc_endpoint" "secrets" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = [for grant in [
+      { principal = aws_iam_role.postgres.arn, secret = var.config.secret_arn },
+      { principal = aws_iam_role.proxy.arn, secret = var.config.proxy_secret_arn }
+      ] : {
       Effect    = "Allow"
-      Principal = { AWS = aws_iam_role.postgres.arn }
+      Principal = { AWS = grant.principal }
       Action    = "secretsmanager:GetSecretValue"
-      Resource  = var.config.secret_arn
+      Resource  = grant.secret
     }]
   })
   lifecycle {
     precondition {
-      condition     = startswith(var.config.secret_arn, "arn:aws:secretsmanager:${var.region}:")
-      error_message = "Use a secret in the PostgreSQL cluster region."
+      condition = alltrue([for arn in [var.config.secret_arn, var.config.proxy_secret_arn] :
+        startswith(arn, "arn:aws:secretsmanager:${var.region}:")
+      ])
+      error_message = "Use secrets in the PostgreSQL cluster region."
     }
   }
 }

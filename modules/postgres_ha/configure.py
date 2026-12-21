@@ -66,7 +66,7 @@ def patroni_config(settings, secret, node, ip):
             "pg_hba": [
                 "local all postgres peer",
                 "host all postgres 127.0.0.1/32 scram-sha-256",
-                "host tripadvisor app 127.0.0.1/32 scram-sha-256",
+                f"hostssl tripadvisor app {settings['cidr']} scram-sha-256",
                 f"hostssl replication replicator {settings['cidr']} scram-sha-256",
                 f"hostssl all postgres {settings['cidr']} scram-sha-256",
             ],
@@ -107,24 +107,9 @@ def render(settings, secret, node, ip):
     for filename, key in [("etcd-ca.pem", "etcd_ca"), ("etcd.pem", "etcd_cert"),
                           ("etcd.key", "etcd_key")]:
         write_private(filename, secret[key])
-    for owner in ("postgres", "pgbouncer"):
-        write_private(owner + ".crt", secret["server_cert"], owner)
-        write_private(owner + ".key", secret["server_key"], owner)
+    write_private("postgres.crt", secret["server_cert"])
+    write_private("postgres.key", secret["server_key"])
     write_private("app.password", secret["app_password"])
-    write_private("users.txt", f'"app" "{secret["app_password"]}"\n', "pgbouncer")
-    write_private("pgbouncer.ini", f"""[databases]
-tripadvisor = host=127.0.0.1 port=5432 dbname=tripadvisor
-[pgbouncer]
-listen_addr = 0.0.0.0
-listen_port = 6432
-unix_socket_dir =
-auth_type = scram-sha-256
-auth_file = {RUN}/users.txt
-pool_mode = transaction
-client_tls_sslmode = require
-client_tls_cert_file = {RUN}/pgbouncer.crt
-client_tls_key_file = {RUN}/pgbouncer.key
-""", "pgbouncer")
     write_private("patroni.json", json.dumps(patroni_config(settings, secret, node, ip)))
 
 

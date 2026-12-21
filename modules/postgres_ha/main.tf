@@ -10,7 +10,6 @@ locals {
       endpoint   = "https://${aws_vpc_endpoint.secrets.dns_entry[0].dns_name}"
     })
     configure = file("${path.module}/configure.py")
-    writer    = file("${path.module}/writer.sh")
   })
 }
 
@@ -75,9 +74,8 @@ resource "aws_autoscaling_group" "postgres" {
   desired_capacity    = 3
   max_size            = 3
 
-  # /primary intentionally returns 503 on both standbys. Never use ELB health for replacement.
+  # DB members are discovered by the proxies and never receive client traffic directly.
   health_check_type = "EC2"
-  target_group_arns = [aws_lb_target_group.writer.arn]
 
   launch_template {
     id      = aws_launch_template.postgres.id
@@ -93,14 +91,14 @@ resource "aws_autoscaling_group" "postgres" {
   depends_on = [
     aws_iam_role_policy.secret,
     aws_vpc_security_group_ingress_rule.ha,
-    aws_vpc_security_group_egress_rule.ha,
-    aws_lb_listener.writer
+    aws_vpc_security_group_egress_rule.ha
   ]
 }
 
 output "cluster" {
   value = {
     asg_name           = aws_autoscaling_group.postgres.name
+    proxy_asg_names    = aws_autoscaling_group.proxy[*].name
     pgbouncer_endpoint = { host = aws_lb.writer.dns_name, port = aws_lb_listener.writer.port }
     writer_target_arn  = aws_lb_target_group.writer.arn
   }

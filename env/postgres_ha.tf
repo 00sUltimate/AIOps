@@ -1,8 +1,10 @@
 # Separate opt-in stack. No replacement or migration of module.storage.
 variable "postgres_ha" {
-  description = "PostgreSQL HA image, external etcd quorum and Secrets Manager ARN. Null creates no HA resources."
+  description = "PostgreSQL HA and dual proxies with separate AMIs and secrets. Null creates no HA resources."
   type = object({
     ami_id                 = string
+    proxy_ami_id           = string
+    proxy_secret_arn       = string
     etcd_hosts             = list(string)
     etcd_security_group_id = string
     secret_arn             = string

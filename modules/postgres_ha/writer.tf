@@ -18,8 +18,8 @@ resource "aws_lb_target_group" "writer" {
 
   health_check {
     protocol            = "HTTP"
-    port                = "8008"
-    path                = "/primary"
+    port                = "8404"
+    path                = "/ready"
     matcher             = "200"
     interval            = 10
     healthy_threshold   = 2
