@@ -48,13 +48,13 @@ run "roll_out_published_images_to_the_selected_host" {
     condition = (
       length(data.aws_ecr_image.release) == 8 &&
       alltrue([for image, release in data.aws_ecr_image.release :
-        release.repository_name == "dockersource/${image}" &&
+        release.repository_name == "tripadvisor/${image}" &&
         release.registry_id == var.account_id &&
         release.image_tag == var.release_tag
       ]) &&
       one(one(aws_ssm_association.rollout["monitoring"].targets).values) == "i-0123456789abcdef0" &&
-      strcontains(aws_ssm_document.rollout["monitoring"].content, "/dockersource/grafana@${output.release.digests.grafana}") &&
-      !strcontains(aws_ssm_document.rollout["monitoring"].content, "/dockersource/postgres@")
+      strcontains(aws_ssm_document.rollout["monitoring"].content, "/tripadvisor/grafana@${output.release.digests.grafana}") &&
+      !strcontains(aws_ssm_document.rollout["monitoring"].content, "/tripadvisor/postgres@")
     )
     error_message = "The rollout must look up all eight images by one commit tag and pin only the target's services by digest."
   }

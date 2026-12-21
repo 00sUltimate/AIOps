@@ -47,7 +47,7 @@ def review(plan, digest):
         if docker_release:
             print(f"### DockerSource `{docker_release['tag']}`", file=summary)
             for image, image_digest in sorted(docker_release["digests"].items()):
-                print(f"- `dockersource/{image}@{image_digest}`", file=summary)
+                print(f"- `tripadvisor/{image}@{image_digest}`", file=summary)
             print(file=summary)
         for change in plan.get("resource_changes", []):
             actions = change["change"]["actions"]

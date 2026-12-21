@@ -51,7 +51,16 @@ aws ecr describe-images --region ap-northeast-2 --repository-name tripadvisor/wa
 
 ## DockerSource 릴리스
 
-DockerSource의 `CD ECR`이 main 커밋의 SHA를 태그로 사용해 같은 계정과 리전의 `dockersource/<이미지>` 저장소에 PostgreSQL, PgBouncer, Redis, MongoDB, Nginx, Prometheus, Alertmanager, Grafana를 게시한다. ECR 저장소는 이 배포를 실행하기 전에 준비한다.
+DockerSource의 `CD ECR`은 main 커밋의 SHA를 태그로 사용해 같은 계정과 리전의 프라이빗 ECR에 이미지를 게시한다. 게시 경로 전환은 [DockerSource #18](https://github.com/00sUltimate/DockerSource/issues/18)에서 진행한다. 다음 저장소 8개가 준비되고 같은 태그의 이미지 게시가 끝난 뒤 Terraform을 적용한다.
+
+- `tripadvisor/postgres`
+- `tripadvisor/pgbouncer`
+- `tripadvisor/redis`
+- `tripadvisor/mongodb`
+- `tripadvisor/nginx`
+- `tripadvisor/prometheus`
+- `tripadvisor/alertmanager`
+- `tripadvisor/grafana`
 
 1. DockerSource의 `CD ECR`에서 같은 커밋의 이미지 8개 게시가 성공했는지 확인한다. AIOps의 `env/dockersource-release.auto.tfvars.json`에 `dockersource_release_tag`로 전체 커밋 SHA를 기록해 PR에서 검토한다. 기본값 `null`인 동안에는 DockerSource 배포를 구성하지 않는다. 환경 Secret `TFVARS_JSON`에는 이 태그를 추가하지 않는다.
 2. `TFVARS_JSON`의 `dockersource_targets`에는 이미 준비된 Linux EC2 인스턴스와 해당 호스트의 Compose 프로젝트를 설정한다. 서비스 키는 호스트 Compose 서비스 이름이고, 값은 접두사 없는 DockerSource ECR 이미지 이름이다. 추가 대상이 있다면 인스턴스 ID와 프로젝트 이름의 조합을 중복해서 사용하지 않는다.

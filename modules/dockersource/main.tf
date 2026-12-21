@@ -8,7 +8,7 @@ data "aws_ecr_image" "release" {
   for_each = var.release_tag == null ? toset([]) : local.images
 
   registry_id     = var.account_id
-  repository_name = "dockersource/${each.key}"
+  repository_name = "tripadvisor/${each.key}"
   image_tag       = var.release_tag
 
   lifecycle {
@@ -36,7 +36,7 @@ locals {
       image_override = jsonencode({
         services = {
           for service, image in config.services : service => {
-            image = "${local.registry}/dockersource/${image}@${data.aws_ecr_image.release[image].image_digest}"
+            image = "${local.registry}/${data.aws_ecr_image.release[image].repository_name}@${data.aws_ecr_image.release[image].image_digest}"
           } if contains(local.images, image)
         }
       })
