@@ -44,3 +44,14 @@ jobs:
       - name: Test modules with mocked AWS
         working-directory: env
         run: terraform test -no-color
+      - name: Test private data smoke infrastructure
+        working-directory: examples/data-smoke
+        run: |
+          bash -n app.sh
+          bash -n data.sh
+          # Only the mock plan needs a placeholder. No DockerSource checkout or AWS credentials.
+          mkdir -p .terraform
+          tar -czf .terraform/source.tar.gz -T /dev/null
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test -no-color
