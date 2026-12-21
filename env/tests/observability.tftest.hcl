@@ -13,6 +13,9 @@ variables {
   vpc_id        = "vpc-0123456789abcdef0"
   app_subnet_id = "subnet-0123456789abcdef0"
   alb_dns_name  = null
+
+  # 임시 WAS 경로는 로컬 terraform.tfvars의 /healthz와 별도로 검증한다.
+  app_health_path = "/health"
 }
 
 run "monitoring_is_opt_in" {
