@@ -13,6 +13,7 @@ modules/network       VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute       ECR · ECS on EC2 · WAS · ALB
 modules/storage       PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
 modules/redis_ha      단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
+modules/mongodb_ha    단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
 modules/observability Prometheus · Grafana
 ```
 
@@ -21,6 +22,7 @@ modules/observability Prometheus · Grafana
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
 임시 WAS를 배포한 뒤 [WAS 모니터링 절차](docs/was-monitoring.md)에 따라 상태를 확인한다.
 Redis 모의 환경은 [Redis HA 구성 및 장애 훈련](modules/redis_ha/README.md)을 참고한다.
+MongoDB 모의 환경은 [Replica Set 구성과 볼륨 복구](modules/mongodb_ha/README.md)를 참고한다.
 
 ## 사용법
 

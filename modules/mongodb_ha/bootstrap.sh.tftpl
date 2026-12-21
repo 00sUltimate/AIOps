@@ -1,0 +1,93 @@
+#!/bin/bash
+set -euo pipefail
+install -d -m 0755 /opt/mongodb-ha
+cat > /opt/mongodb-ha/settings.json <<'SETTINGS'
+${settings}
+SETTINGS
+cat > /opt/mongodb-ha/runtime.py <<'PYTHON'
+${runtime}
+PYTHON
+cat > /opt/mongodb-ha/init.js <<'INIT'
+${init}
+INIT
+
+cat > /etc/systemd/system/mongodb-ha-prepare.service <<'UNIT'
+[Unit]
+Description=Claim MongoDB member interface and matching data disk
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+Group=mongod
+RuntimeDirectory=mongodb-ha
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 /opt/mongodb-ha/runtime.py
+ExecStartPost=+/usr/bin/systemctl --no-block start mongodb-ha mongodb-ha-init mongodb-ha-exporter node_exporter
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/mongodb-ha.service <<'UNIT'
+[Unit]
+Description=MongoDB rs0 data member
+Requires=mongodb-ha-prepare.service
+After=mongodb-ha-prepare.service
+StartLimitIntervalSec=0
+
+[Service]
+User=mongod
+Group=mongod
+UMask=0077
+LimitNOFILE=64000
+EnvironmentFile=/run/mongodb-ha/host.env
+ExecStartPre=/usr/bin/mountpoint -q /srv/mongodb-ha
+ExecStart=/usr/bin/mongod --dbpath /srv/mongodb-ha/db --replSet rs0 --keyFile /run/mongodb-ha/keyfile --bind_ip 127.0.0.1,$${MEMBER_IP} --port 27017 --wiredTigerCacheSizeGB 0.5
+TimeoutStopSec=120
+Restart=always
+RestartSec=5
+UNIT
+
+cat > /etc/systemd/system/mongodb-ha-init.service <<'UNIT'
+[Unit]
+Description=Initialize a new MongoDB replica set and verify membership
+After=mongodb-ha.service
+Requires=mongodb-ha-prepare.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=mongod
+Group=mongod
+StateDirectory=mongodb-ha-init
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/mongodb-ha-init
+Environment=MONGOSH_DISABLE_TELEMETRY=1
+ExecStart=/usr/bin/mongosh --quiet --nodb --file /opt/mongodb-ha/init.js
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=5
+UNIT
+
+cat > /etc/systemd/system/mongodb-ha-exporter.service <<'UNIT'
+[Unit]
+Description=Local MongoDB exporter
+After=mongodb-ha.service
+Requires=mongodb-ha-prepare.service
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/run/mongodb-ha/exporter.env
+ExecStart=/usr/local/bin/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:27017/admin?directConnection=true --collector.diagnosticdata --collector.replicasetstatus
+Restart=always
+RestartSec=10
+UNIT
+systemctl daemon-reload
+systemctl enable --now mongodb-ha-prepare.service
