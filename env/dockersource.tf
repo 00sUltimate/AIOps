@@ -1,6 +1,6 @@
-variable "dockersource_release_tag" {
-  description = "Full DockerSource commit SHA published to ECR. Null keeps the Compose rollout disabled."
-  type        = string
+variable "dockersource_release_tags" {
+  description = "Published DockerSource commit SHA per image. Null keeps the Compose rollout disabled."
+  type        = map(string)
   default     = null
 }
 
@@ -19,14 +19,14 @@ variable "dockersource_targets" {
 module "dockersource" {
   source = "../modules/dockersource"
 
-  name        = var.name
-  account_id  = var.aws_account_id
-  region      = var.region
-  release_tag = var.dockersource_release_tag
-  targets     = var.dockersource_targets
+  name         = var.name
+  account_id   = var.aws_account_id
+  region       = var.region
+  release_tags = var.dockersource_release_tags
+  targets      = var.dockersource_targets
 }
 
 output "dockersource_release" {
-  description = "Reviewed DockerSource release tag and ECR digests."
+  description = "Reviewed DockerSource tags and ECR digests by image."
   value       = module.dockersource.release
 }

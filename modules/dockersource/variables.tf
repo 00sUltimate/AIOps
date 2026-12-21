@@ -25,13 +25,16 @@ variable "region" {
   }
 }
 
-variable "release_tag" {
-  type    = string
+variable "release_tags" {
+  type    = map(string)
   default = null
 
   validation {
-    condition     = var.release_tag == null ? true : can(regex("^([0-9a-f]{40}|[0-9a-f]{64})$", var.release_tag))
-    error_message = "Provide the full DockerSource commit SHA used as the ECR image tag."
+    condition = var.release_tags == null ? true : (
+      toset(keys(var.release_tags)) == toset(["alertmanager", "grafana", "mongodb", "nginx", "pgbouncer", "postgres", "prometheus", "redis"]) &&
+      alltrue([for tag in values(var.release_tags) : can(regex("^([0-9a-f]{40}|[0-9a-f]{64})$", tag))])
+    )
+    error_message = "Provide a full DockerSource commit SHA for each of the eight ECR images."
   }
 }
 

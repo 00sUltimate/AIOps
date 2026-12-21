@@ -45,9 +45,10 @@ def review(plan, digest):
         outputs = plan.get("planned_values", {}).get("outputs", {})
         docker_release = outputs.get("dockersource_release", {}).get("value")
         if docker_release:
-            print(f"### DockerSource `{docker_release['tag']}`", file=summary)
+            print("### DockerSource", file=summary)
             for image, image_digest in sorted(docker_release["digests"].items()):
-                print(f"- `tripadvisor/{image}@{image_digest}`", file=summary)
+                tag = docker_release["tags"][image]
+                print(f"- `tripadvisor/{image}:{tag}` → `{image_digest}`", file=summary)
             print(file=summary)
         for change in plan.get("resource_changes", []):
             actions = change["change"]["actions"]
@@ -110,8 +111,8 @@ def main(mode):
     config = json.loads(required("TFVARS_JSON"))
     if config.get("aws_account_id") != account or config.get("region") != region:
         raise SystemExit("Check the project account and Seoul region in TFVARS_JSON.")
-    if "dockersource_release_tag" in config:
-        raise SystemExit("Set dockersource_release_tag only in the reviewed release file.")
+    if "dockersource_release_tags" in config:
+        raise SystemExit("Set dockersource_release_tags only in the reviewed release file.")
     release = json.loads(Path("env/was-release.auto.tfvars.json").read_text())["was_release"]
     check_release(config, release)
     backend = [

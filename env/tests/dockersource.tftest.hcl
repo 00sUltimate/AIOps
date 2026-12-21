@@ -5,10 +5,13 @@ mock_provider "aws" {
 }
 
 variables {
-  name        = "aiops"
-  account_id  = "123456789012"
-  region      = "ap-northeast-2"
-  release_tag = "14275fde1d58c363a0cb4c2193a7d392acafc3b1"
+  name       = "aiops"
+  account_id = "123456789012"
+  region     = "ap-northeast-2"
+  release_tags = {
+    for i, image in ["alertmanager", "grafana", "mongodb", "nginx", "pgbouncer", "postgres", "prometheus", "redis"] :
+    image => format("%040x", i + 1)
+  }
   targets = {
     monitoring = {
       instance_id  = "i-0123456789abcdef0"
@@ -19,7 +22,7 @@ variables {
   }
 }
 
-run "skip_lookup_and_rollout_without_a_release_tag" {
+run "skip_lookup_and_rollout_without_release_tags" {
   command = plan
 
   module {
@@ -27,7 +30,7 @@ run "skip_lookup_and_rollout_without_a_release_tag" {
   }
 
   variables {
-    release_tag = null
+    release_tags = null
   }
 
   assert {
@@ -35,7 +38,7 @@ run "skip_lookup_and_rollout_without_a_release_tag" {
       length(data.aws_ecr_image.release) == 0 &&
       length(aws_ssm_association.rollout) == 0
     )
-    error_message = "No ECR lookup or SSM rollout should be planned without a release tag."
+    error_message = "No ECR lookup or SSM rollout should be planned without release tags."
   }
 }
 
@@ -50,13 +53,13 @@ run "roll_out_published_images_to_the_selected_host" {
       alltrue([for image, release in data.aws_ecr_image.release :
         release.repository_name == "tripadvisor/${image}" &&
         release.registry_id == var.account_id &&
-        release.image_tag == var.release_tag
+        release.image_tag == var.release_tags[image]
       ]) &&
       one(one(aws_ssm_association.rollout["monitoring"].targets).values) == "i-0123456789abcdef0" &&
       strcontains(aws_ssm_document.rollout["monitoring"].content, "/tripadvisor/grafana@${output.release.digests.grafana}") &&
       !strcontains(aws_ssm_document.rollout["monitoring"].content, "/tripadvisor/postgres@")
     )
-    error_message = "The rollout must look up all eight images by one commit tag and pin only the target's services by digest."
+    error_message = "The rollout must look up each image by its own commit tag and pin only the target's services by digest."
   }
 }
 
@@ -82,10 +85,30 @@ run "reject_a_floating_tag" {
   }
 
   variables {
-    release_tag = "latest"
+    release_tags = {
+      for image in ["alertmanager", "grafana", "mongodb", "nginx", "pgbouncer", "postgres", "prometheus", "redis"] :
+      image => image == "grafana" ? "latest" : format("%040x", 1)
+    }
   }
 
-  expect_failures = [var.release_tag]
+  expect_failures = [var.release_tags]
+}
+
+run "reject_an_incomplete_release" {
+  command = plan
+
+  module {
+    source = "../modules/dockersource"
+  }
+
+  variables {
+    release_tags = {
+      for image in ["alertmanager", "grafana", "mongodb", "nginx", "pgbouncer", "prometheus", "redis"] :
+      image => format("%040x", 1)
+    }
+  }
+
+  expect_failures = [var.release_tags]
 }
 
 run "reject_a_missing_digest_for_an_image_outside_the_targets" {

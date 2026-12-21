@@ -1,15 +1,14 @@
 locals {
-  images   = toset(["alertmanager", "grafana", "mongodb", "nginx", "pgbouncer", "postgres", "prometheus", "redis"])
   registry = "${var.account_id}.dkr.ecr.${var.region}.amazonaws.com"
-  rollouts = var.release_tag == null ? {} : var.targets
+  rollouts = var.release_tags == null ? {} : var.targets
 }
 
 data "aws_ecr_image" "release" {
-  for_each = var.release_tag == null ? toset([]) : local.images
+  for_each = var.release_tags == null ? {} : var.release_tags
 
   registry_id     = var.account_id
   repository_name = "tripadvisor/${each.key}"
-  image_tag       = var.release_tag
+  image_tag       = each.value
 
   lifecycle {
     precondition {
@@ -37,7 +36,7 @@ locals {
         services = {
           for service, image in config.services : service => {
             image = "${local.registry}/${data.aws_ecr_image.release[image].repository_name}@${data.aws_ecr_image.release[image].image_digest}"
-          } if contains(local.images, image)
+          } if contains(keys(data.aws_ecr_image.release), image)
         }
       })
     }), "\r\n", "\n")
@@ -65,7 +64,7 @@ resource "aws_ssm_document" "rollout" {
 
   lifecycle {
     precondition {
-      condition     = alltrue([for image in values(var.targets[each.key].services) : contains(local.images, image)])
+      condition     = alltrue([for image in values(var.targets[each.key].services) : contains(keys(data.aws_ecr_image.release), image)])
       error_message = "Every targeted Compose service must map to one of the eight DockerSource images."
     }
   }

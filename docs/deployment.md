@@ -51,7 +51,7 @@ aws ecr describe-images --region ap-northeast-2 --repository-name tripadvisor/wa
 
 ## DockerSource 릴리스
 
-DockerSource의 `CD ECR`은 main 커밋의 SHA를 태그로 사용해 같은 계정과 리전의 프라이빗 ECR에 이미지를 게시한다. 게시 경로 전환은 [DockerSource #18](https://github.com/00sUltimate/DockerSource/issues/18)에서 진행한다. 다음 저장소 8개가 준비되고 같은 태그의 이미지 게시가 끝난 뒤 Terraform을 적용한다.
+DockerSource의 `CD ECR`은 main에서 변경된 이미지 디렉터리만 빌드하고, 그 커밋의 SHA를 태그로 사용해 같은 계정과 리전의 프라이빗 ECR에 게시한다. 다음 저장소 8개에 지정할 이미지가 모두 게시된 뒤 Terraform을 적용한다. 각 이미지의 태그는 서로 달라도 된다.
 
 - `tripadvisor/postgres`
 - `tripadvisor/pgbouncer`
@@ -62,7 +62,7 @@ DockerSource의 `CD ECR`은 main 커밋의 SHA를 태그로 사용해 같은 계
 - `tripadvisor/alertmanager`
 - `tripadvisor/grafana`
 
-1. DockerSource의 `CD ECR`에서 같은 커밋의 이미지 8개 게시가 성공했는지 확인한다. AIOps의 `env/dockersource-release.auto.tfvars.json`에 `dockersource_release_tag`로 전체 커밋 SHA를 기록해 PR에서 검토한다. 기본값 `null`인 동안에는 DockerSource 배포를 구성하지 않는다. 환경 Secret `TFVARS_JSON`에는 이 태그를 추가하지 않는다.
+1. DockerSource의 `CD ECR`에서 이미지 게시가 성공했는지 확인한다. AIOps의 `env/dockersource-release.auto.tfvars.json`에서 `dockersource_release_tags`에 이미지 이름(예: `redis`)을 키로, 게시된 전체 커밋 SHA를 값으로 기록한다. 처음 배포할 때는 8개를 모두 지정하고, 다음 배포부터는 변경된 이미지의 태그만 바꾼다. 기본값 `null`인 동안에는 DockerSource 배포를 구성하지 않는다. 환경 Secret `TFVARS_JSON`에는 이 맵을 추가하지 않는다.
 2. `TFVARS_JSON`의 `dockersource_targets`에는 이미 준비된 Linux EC2 인스턴스와 해당 호스트의 Compose 프로젝트를 설정한다. 서비스 키는 호스트 Compose 서비스 이름이고, 값은 접두사 없는 DockerSource ECR 이미지 이름이다. 추가 대상이 있다면 인스턴스 ID와 프로젝트 이름의 조합을 중복해서 사용하지 않는다.
 
 ```json
@@ -82,14 +82,14 @@ DockerSource의 `CD ECR`은 main 커밋의 SHA를 태그로 사용해 같은 계
 }
 ```
 
-3. 태그 변경이 main에 병합되면 **Actions → Reviewed infrastructure → Run workflow**를 수동 실행한다. 먼저 plan으로 8개 다이제스트가 모두 조회되는지와 변경 대상을 검토한다. 적용할 때는 `apply`를 선택하고 `aiops-apply` 환경 승인 절차를 따른다. 승인 후 같은 태그를 조회한 새 계획을 검토 당시 계획과 대조한다. 다이제스트나 구성이 달라졌으면 새 검토가 필요하다. 태그 파일 변경 자체로 배포가 시작되지는 않는다.
+3. 태그 변경이 main에 병합되면 **Actions → Reviewed infrastructure → Run workflow**를 수동 실행한다. 먼저 plan 요약에서 8개의 이미지별 태그와 다이제스트, 변경 대상을 검토한다. 적용할 때는 `apply`를 선택하고 `aiops-apply` 환경 승인 절차를 따른다. 승인 후 같은 태그들을 조회한 새 계획을 검토 당시 계획과 대조한다. 다이제스트나 구성이 달라졌으면 새 검토가 필요하다. 태그 파일 변경 자체로 배포가 시작되지는 않는다.
 4. Terraform은 승인된 계획의 다이제스트를 SSM 문서에 고정한다. SSM은 대상 Compose 서비스만 다운로드하고 시작한 뒤 준비 상태를 확인한다. 생성된 SSM Association이 재실행되면 이미 승인된 동일 다이제스트를 다시 적용할 수 있다. 새 릴리스는 수동 실행과 승인을 거쳐 선택한다. 적용 후 호스트의 `compose.dockersource-<project_name>.release.json`에 적용한 이미지 참조가 남는다. 호스트에서 Compose를 직접 갱신할 때도 원본 Compose 파일 뒤에 이 오버레이 파일을 `-f`로 지정해야 고정된 다이제스트가 유지된다.
 
 호스트에는 SSM Agent, AWS CLI, 시스템 전역에 설치된 Docker Compose 플러그인과 `flock`이 필요하다. 배포 중에는 임시 `DOCKER_CONFIG`를 사용하므로 사용자 홈에만 설치된 플러그인은 사용할 수 없다. Compose 파일에는 서비스 네트워크·볼륨·헬스체크·의존성을 정의한다. 배포는 `--no-deps`로 대상 서비스만 시작하므로 대상 외의 의존 서비스는 미리 실행한다. `.env`와 시크릿은 호스트에서 관리한다. 데이터 볼륨 마운트, MongoDB 복제 세트 초기화, exporter 설정은 해당 호스트의 운영 절차에 따른다. 호스트 역할은 SSM 관리, ECR 인증 및 대상 저장소 다운로드 권한이 필요하다. 사설 호스트에는 SSM과 ECR API·Registry, ECR 이미지 레이어용 S3까지의 네트워크 경로를 준비한다.
 
 plan과 apply 역할 모두 8개 저장소에 대해 `ecr:DescribeImages`와 SSM 문서·연결 상태를 읽는 권한이 필요하다. apply 역할에는 지정한 문서·연결을 관리하는 권한이 필요하다. 실제 호스트 준비와 권한은 운영자가 해당 환경에서 검증한다.
 
-배포 실패 시 SSM Association 실행 기록과 호스트 컨테이너 상태를 확인한다. 롤백할 때는 이전 정상 태그가 ECR에 남아 있는지 확인하고, Git의 태그를 이전 값으로 복원한다. ECR의 SHA 태그도 다시 지정할 수 있으므로 새 계획의 다이제스트가 이전 정상 배포의 계획 요약과 일치하는지 확인한 뒤 다시 승인한다. 태그를 `null`로 되돌리는 것은 SSM 배포 구성을 해제하며, 실행 중인 컨테이너나 데이터 볼륨을 이전 버전으로 복원하는 동작은 아니다.
+배포 실패 시 SSM Association 실행 기록과 호스트 컨테이너 상태를 확인한다. 롤백할 때는 되돌릴 이미지의 이전 정상 태그가 ECR에 남아 있는지 확인하고, 태그 맵에서 해당 값을 복원한다. 새 계획의 다이제스트가 이전 정상 배포의 계획 요약과 일치하는지 확인한 뒤 다시 승인한다. 태그 맵을 `null`로 되돌리면 SSM 배포 구성이 해제된다. 실행 중인 컨테이너나 데이터 볼륨은 별도 복구 절차를 따른다.
 
 ## 배포 후 확인과 복구
 

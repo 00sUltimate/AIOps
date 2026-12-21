@@ -61,12 +61,12 @@ class ReleaseTests(unittest.TestCase):
         "TFVARS_JSON": json.dumps({
             "aws_account_id": "123456789012",
             "region": "ap-northeast-2",
-            "dockersource_release_tag": "a" * 40,
+            "dockersource_release_tags": {"redis": "a" * 40},
         }),
         "REQUEST_APPLY": "false",
     })
-    def test_dockersource_tag_cannot_be_overridden_from_secret(self):
-        with self.assertRaisesRegex(SystemExit, "Set dockersource_release_tag only"):
+    def test_dockersource_tags_cannot_be_overridden_from_secret(self):
+        with self.assertRaisesRegex(SystemExit, "Set dockersource_release_tags only"):
             deploy.main("plan")
 
     def test_automatic_scope(self):
