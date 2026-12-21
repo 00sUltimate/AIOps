@@ -18,6 +18,9 @@ app_image_tag = null
 storage_ami_ids               = null
 postgres_data_volume_size_gib = 20
 
+# 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
+redis_ha = null
+
 # Compute의 WAS가 준비된 뒤 모니터링을 켠다.
 observability_enabled = false
 

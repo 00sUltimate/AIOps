@@ -1,3 +1,8 @@
+output "data_route_table_id" {
+  description = "Private data route table for gateway endpoints"
+  value       = aws_route_table.data.id
+}
+
 output "vpc_id" {
   description = "ID of the project VPC"
   value       = aws_vpc.this.id
