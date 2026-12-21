@@ -60,3 +60,14 @@ module "common" {
   vpc_id   = module.network.vpc_id
   app_port = var.app_port
 }
+
+module "dockersource" {
+  source = "../modules/dockersource"
+
+  name                = var.name
+  account_id          = var.aws_account_id
+  region              = var.region
+  manage_repositories = var.dockersource_manage_repositories
+  release             = var.dockersource_release
+  targets             = var.dockersource_targets
+}

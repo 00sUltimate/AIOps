@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Apply after approval in aiops-apply
+        description: Apply the reviewed infrastructure and DockerSource releases after approval
         type: boolean
         default: false
         required: true

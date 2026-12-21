@@ -49,6 +49,39 @@ aws ecr describe-images --region ap-northeast-2 --repository-name tripadvisor/wa
 5. 이전 태스크 정의는 복구를 위해 남긴다. 롤백 보존 기간을 정한 후 미사용 리비전과 이미지 정리는 별도로 진행한다. 이전에 사용한 태그를 덮어쓰지 않는다.
 
 
+## DockerSource 릴리스
+
+DockerSource의 `CD ECR`은 PostgreSQL, PgBouncer, Redis, MongoDB, Nginx, Prometheus, Alertmanager, Grafana를 빌드해 같은 계정의 `dockersource/<이미지>`에 게시한다. exporter는 DockerSource가 참조하는 별도 이미지다.
+
+1. ECR 저장소가 없다면 `dockersource_release`를 `null`로 두고 `TFVARS_JSON`에서 `dockersource_manage_repositories`를 `true`로 설정한다. `Reviewed infrastructure`를 main에서 수동 실행해 계획을 확인하고 승인 후 적용한다. 이미 만든 저장소를 그대로 사용하려면 이 값을 `false`로 둔다. Terraform에 편입하는 경우 먼저 기존 `dockersource/<이미지>`를 `module.dockersource.aws_ecr_repository.image["<이미지>"]`로 가져온다.
+2. DockerSource의 `CD ECR`을 실행하고 `dockersource-terraform-release` 아티팩트의 `dockersource-release.auto.tfvars.json`을 AIOps의 `env/`에 반영한다. 저장소 간 자동 푸시 없이 릴리스와 커밋을 함께 검토한다. `TFVARS_JSON`에는 `dockersource_release`를 넣지 않는다.
+3. `TFVARS_JSON`의 `dockersource_targets`에 이미 준비된 Linux EC2와 Compose 프로젝트를 지정한다. `services`는 호스트의 Compose 서비스 이름을 DockerSource 이미지 이름에 매핑한다. 아래는 모니터링 호스트 한 대의 예시다.
+
+```json
+{
+  "dockersource_targets": {
+    "monitoring": {
+      "instance_id": "i-0123456789abcdef0",
+      "project_name": "aiops-monitoring",
+      "compose_file": "/opt/aiops-monitoring/compose.yaml",
+      "services": {
+        "prometheus": "prometheus",
+        "alertmanager": "alertmanager",
+        "grafana": "grafana"
+      }
+    }
+  }
+}
+```
+
+호스트에는 SSM Agent, AWS CLI, 시스템 전역 Docker Compose 플러그인과 `flock`이 필요하다. Compose 파일에는 서비스의 네트워크, 볼륨, 헬스체크와 의존성이 정의돼 있어야 한다. `.env`와 시크릿 파일은 호스트에서 관리한다. 데이터 호스트의 볼륨 마운트, MongoDB 복제 세트 초기화와 exporter 준비는 각 서비스의 기존 운영 절차를 따른다. Alertmanager를 배포할 때는 실제 웹훅 주소와 토큰이 필요하다.
+
+호스트 역할에는 SSM 관리 권한, ECR 인증과 대상 저장소의 다운로드 권한을 부여한다. 사설 호스트에는 SSM 및 ECR API·Registry와 ECR 레이어용 S3에 도달하는 경로가 필요하다. 인터넷 경로가 없는 데이터 서브넷은 해당 VPC 엔드포인트를 먼저 준비한다. Terraform plan 역할은 ECR 이미지와 SSM 구성을 조회할 수 있어야 하며, apply 역할은 대상 계정·문서·인스턴스에 한정된 SSM Document 및 Association 관리 권한이 필요하다. 저장소까지 Terraform이 맡는 경우 ECR 저장소 관리 권한을 추가한다.
+
+4. 릴리스가 main에 반영되면 `Reviewed infrastructure`를 수동 실행한다. 첫 실행은 plan만 보고, 적용할 때는 `apply`를 선택해 `aiops-apply` 환경 승인을 거친다. Terraform은 ECR의 커밋 태그가 manifest의 다이제스트와 일치하는지 확인한 뒤, 지정된 서비스만 다이제스트로 내려받아 시작한다. SSM 실행과 Docker Compose 준비 상태 확인이 실패하면 적용을 실패 처리한다. 성공한 이미지 덮어쓰기 파일은 호스트의 `compose.dockersource-<project_name>.release.json`에 남는다.
+
+실패하면 대상 SSM Association 실행 기록과 컨테이너 상태를 확인한다. 되돌릴 때는 이전에 검증된 manifest를 복원해 같은 승인 절차로 다시 적용한다. 이미지 롤백은 데이터 볼륨의 내용을 복원하지 않는다.
+
 ## 배포 후 확인과 복구
 
 Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크 수와 리비전이 기대값과 일치하는지 검사한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.

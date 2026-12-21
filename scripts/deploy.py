@@ -103,6 +103,8 @@ def main(mode):
     config = json.loads(required("TFVARS_JSON"))
     if config.get("aws_account_id") != account or config.get("region") != region:
         raise SystemExit("Check the project account and Seoul region in TFVARS_JSON.")
+    if "dockersource_release" in config:
+        raise SystemExit("Set dockersource_release only in the reviewed release file.")
     release = json.loads(Path("env/was-release.auto.tfvars.json").read_text())["was_release"]
     check_release(config, release)
     backend = [

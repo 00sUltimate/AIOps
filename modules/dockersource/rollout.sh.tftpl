@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+umask 077
+
+cd '${compose_dir}'
+exec 9>'.dockersource-${project_name}.lock'
+flock -w 30 9
+
+compose() {
+  docker compose --project-name '${project_name}' --file '${compose_file}' "$@"
+}
+
+set -- ${services}
+if ! defined_services=$(compose config --services 2>/dev/null); then
+  echo 'Could not load the host Compose project. Check the Compose file and environment.' >&2
+  exit 1
+fi
+for service in "$@"; do
+  if ! printf '%s\n' "$defined_services" | grep -Fxq "$service"; then
+    echo "Compose service is missing: $service" >&2
+    exit 1
+  fi
+done
+
+docker_auth=$(mktemp -d)
+candidate=''
+cleanup() {
+  rm -rf -- "$docker_auth"
+  if [ -n "$candidate" ]; then
+    rm -f -- "$candidate"
+  fi
+}
+trap cleanup EXIT
+candidate=$(mktemp '.dockersource-${project_name}.XXXXXXXX.json')
+cat > "$candidate" <<'DOCKERSOURCE_IMAGES'
+${image_override}
+DOCKERSOURCE_IMAGES
+
+export DOCKER_CONFIG="$docker_auth"
+password=$(aws ecr get-login-password --region '${region}')
+printf '%s\n' "$password" | docker login --username AWS --password-stdin '${registry}'
+unset password
+
+compose --file "$candidate" pull --policy always "$@"
+compose --file "$candidate" up --detach --no-deps --no-build --pull never --wait --wait-timeout 600 "$@"
+mv -f -- "$candidate" 'compose.dockersource-${project_name}.release.json'
