@@ -55,6 +55,20 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 deploy.check_release(invalid, self.release)
 
+    @patch.dict("os.environ", {
+        "GITHUB_REF": "refs/heads/main",
+        "PROJECT_ACCOUNT": "123456789012",
+        "TFVARS_JSON": json.dumps({
+            "aws_account_id": "123456789012",
+            "region": "ap-northeast-2",
+            "dockersource_release_tag": "a" * 40,
+        }),
+        "REQUEST_APPLY": "false",
+    })
+    def test_dockersource_tag_cannot_be_overridden_from_secret(self):
+        with self.assertRaisesRegex(SystemExit, "Set dockersource_release_tag only"):
+            deploy.main("plan")
+
     def test_automatic_scope(self):
         def plan(address, actions):
             return {"resource_changes": [{"address": address, "change": {"actions": actions}}]}
@@ -62,6 +76,7 @@ class ReleaseTests(unittest.TestCase):
         deploy.check_release_scope(plan("module.compute.aws_ecs_service.app[0]", ["update"]))
         deploy.check_release_scope(plan("module.compute.aws_ecs_task_definition.app[0]", ["delete", "create"]))
         for other in [plan("module.network.aws_vpc.this", ["delete"]),
+                      plan('module.dockersource.aws_ssm_association.rollout["monitoring"]', ["create"]),
                       plan("module.compute.aws_ecs_service.app[0]", ["delete", "create"])]:
             with self.assertRaises(SystemExit):
                 deploy.check_release_scope(other)

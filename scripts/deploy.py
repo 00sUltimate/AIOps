@@ -42,6 +42,13 @@ def terraform(*args, capture=False):
 def review(plan, digest):
     with open(required("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as summary:
         print(f"## Terraform {required('GITHUB_SHA')}\n\nPlan SHA-256 `{digest}`\n", file=summary)
+        outputs = plan.get("planned_values", {}).get("outputs", {})
+        docker_release = outputs.get("dockersource_release", {}).get("value")
+        if docker_release:
+            print(f"### DockerSource `{docker_release['tag']}`", file=summary)
+            for image, image_digest in sorted(docker_release["digests"].items()):
+                print(f"- `dockersource/{image}@{image_digest}`", file=summary)
+            print(file=summary)
         for change in plan.get("resource_changes", []):
             actions = change["change"]["actions"]
             if actions != ["no-op"]:
@@ -103,6 +110,8 @@ def main(mode):
     config = json.loads(required("TFVARS_JSON"))
     if config.get("aws_account_id") != account or config.get("region") != region:
         raise SystemExit("Check the project account and Seoul region in TFVARS_JSON.")
+    if "dockersource_release_tag" in config:
+        raise SystemExit("Set dockersource_release_tag only in the reviewed release file.")
     release = json.loads(Path("env/was-release.auto.tfvars.json").read_text())["was_release"]
     check_release(config, release)
     backend = [
