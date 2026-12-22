@@ -57,6 +57,16 @@ aws secretsmanager get-secret-value --region ${region} --secret-id '${secret_arn
 sed -n 's/^${key}=//p' /run/aiops-host/${name}.env.tmp >/run/aiops-host/${name}-${key}
 sed -i '/^${key}=/d' /run/aiops-host/${name}.env.tmp
 %{ endfor ~}
+%{ for exporter, spec in exporters ~}
+%{ if length(spec.env) > 0 ~}
+# 수집기에는 자기 변수만 넘긴다.
+{
+%{ for target, source in spec.env ~}
+  sed -n 's/^${source}=/${target}=/p' /run/aiops-host/${name}.env.tmp
+%{ endfor ~}
+} >/run/aiops-host/${exporter}-exporter.env
+%{ endif ~}
+%{ endfor ~}
 mv /run/aiops-host/${name}.env.tmp /run/aiops-host/${name}.env
 ENV
 chmod 0700 /usr/local/sbin/aiops-host-env
@@ -143,3 +153,39 @@ for _ in $(seq 1 45); do
 done
 ready
 mark READY
+%{ if length(exporters) > 0 ~}
+
+# 수집기는 부가 기능이라 여기부터의 실패는 FAIL로 남기지 않는다. 이미지 pull도 유닛이 재시도한다.
+trap - EXIT
+%{ for exporter, spec in exporters ~}
+cat >/etc/systemd/system/aiops-${exporter}-exporter.service <<'UNIT'
+[Unit]
+Description=${exporter} exporter container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+%{ if exporter == name ~}
+# 본체 컨테이너가 다시 뜨면 env 파일도 새로 쓰이므로 함께 재시작한다.
+After=aiops-${name}.service
+PartOf=aiops-${name}.service
+%{ endif ~}
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f ${exporter}-exporter
+ExecStart=/usr/bin/docker run --rm --name ${exporter}-exporter --network host --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges ${spec.run}
+ExecStop=/usr/bin/docker stop ${exporter}-exporter
+# 본체 재시작이 수집기 종료를 기다리므로 상한을 둔다.
+TimeoutStopSec=10
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+%{ endfor ~}
+systemctl daemon-reload
+%{ for exporter in keys(exporters) ~}
+systemctl enable --now aiops-${exporter}-exporter.service
+%{ endfor ~}
+%{ endif ~}

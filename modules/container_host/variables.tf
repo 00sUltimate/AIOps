@@ -158,3 +158,40 @@ variable "boot_generation" {
   default     = 0
   nullable    = false
 }
+
+variable "exporters" {
+  type = map(object({
+    image   = string
+    port    = number
+    options = optional(string, "")
+    args    = optional(string, "")
+    env     = optional(map(string), {})
+  }))
+  description = "Metric exporters run beside the container, keyed by name. The one named like the host restarts with its container. options and args are written into the user data, so never put secrets there. env maps an exporter variable to the secret_env variable whose value it receives."
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for name, exporter in var.exporters :
+      can(regex("^[a-z][a-z0-9-]*$", name)) && can(regex("^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$", exporter.image)) &&
+      !can(regex("[\r\n]", "${exporter.options}${exporter.args}"))
+    ])
+    error_message = "exporters need lowercase names, images pinned as <repository>@sha256:<64 hex>, and options and args without line breaks."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for exporter in values(var.exporters) : [for name in keys(exporter.env) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))]
+    ]))
+    error_message = "exporters env keys must be shell-style variable names."
+  }
+
+  # 없는 이름을 두면 수집기가 빈 비밀번호로 조용히 뜬다.
+  validation {
+    condition = alltrue([
+      for exporter in values(var.exporters) : length(setsubtract(values(exporter.env), keys(var.secret_env))) == 0
+    ])
+    error_message = "exporters env values must name variables in secret_env."
+  }
+}

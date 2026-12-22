@@ -119,6 +119,14 @@ run "private_data_hosts_from_images" {
     )
     error_message = "PostgreSQL must have a separate encrypted volume that snapshots on deletion, one readiness gate per host, and private endpoints on the Common ports."
   }
+
+  assert {
+    condition = (
+      aws_instance.postgres[0].tags == tomap({ Name = "aiops-postgres" }) &&
+      aws_instance.pgbouncer[0].tags == tomap({ Name = "aiops-pgbouncer" })
+    )
+    error_message = "Hosts without exporters must not be tagged as metrics targets."
+  }
 }
 
 run "reject_image_tags" {
@@ -180,6 +188,15 @@ run "postgres_boot_script" {
       endswith(local.exporters["postgres"]["postgres"], " quay.io/prometheuscommunity/postgres-exporter@${var.exporter_images["postgres"]}")
     )
     error_message = "Each host must run the node exporter and its own database exporter by digest, and skip an exporter whose digest is null."
+  }
+
+  assert {
+    condition = (
+      aws_instance.postgres[0].tags == tomap({ Name = "aiops-postgres", MetricsRole = "postgres", MetricsTargets = "node:9100 postgres:9187" }) &&
+      aws_instance.pgbouncer[0].tags == tomap({ Name = "aiops-pgbouncer", MetricsRole = "pgbouncer", MetricsTargets = "node:9100" }) &&
+      !contains(keys(aws_ebs_volume.postgres_data[0].tags), "MetricsRole")
+    )
+    error_message = "Each instance, and not its volume, must be tagged with its role and the job and port of only the exporters it runs."
   }
 
   # 여러 줄짜리 문자열은 그 줄이 어느 유닛 · 어느 순서에 있는지까지 묶어 단언한다.
@@ -260,6 +277,14 @@ run "pgbouncer_boot_script" {
       })), check[0]) == check[1]
     ])
     error_message = "The PgBouncer host must tie its exporter to PgBouncer and never touch the PostgreSQL accounts or the data secret."
+  }
+
+  assert {
+    condition = (
+      aws_instance.postgres[0].tags == tomap({ Name = "aiops-postgres" }) &&
+      aws_instance.pgbouncer[0].tags == tomap({ Name = "aiops-pgbouncer", MetricsRole = "pgbouncer", MetricsTargets = "pgbouncer:9127" })
+    )
+    error_message = "Only the host that runs an exporter may be tagged as a metrics target."
   }
 }
 

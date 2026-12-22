@@ -162,7 +162,7 @@ postgres_data_volume_size_gib = 20
 
 - **DB 계정**: 두 EC2가 부팅할 때마다 `was_secret_name` 시크릿(기본 `aiops/was`)의 `DB_USERNAME` · `DB_PASSWORD`를 읽어 앱 계정으로 쓴다. Terraform은 시크릿 ARN만 다루고 값은 user data · 상태 · 로그에 남지 않는다. 이미지가 요구하는 나머지 계정 중 `postgres` 관리자와 PgBouncer `pgstats`의 비밀번호는 호스트에서 무작위로 만든다. `DB_USERNAME`이 이 둘이나 아래 `replicator` · `pgmonitor`와 같으면 부팅이 실패한다. DB 이름은 `was_db_name`이다.
 - **복제 · 모니터 계정**: PostgreSQL EC2는 데이터 계층 시크릿(`data_secret_name`, 기본 `aiops/data`)의 `PG_REPLICATION_PASSWORD`를 `replicator`, `PG_MONITOR_PASSWORD`를 `pgmonitor`의 비밀번호로 쓴다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝난다. DB 컨테이너가 시작될 때마다 `aiops-postgres-accounts` 서비스가 두 계정의 비밀번호를 시크릿 값으로 맞추므로 이미 초기화된 볼륨에도 반영된다. 실패하면 부팅은 `FAIL accounts`로 끝나고, 재부팅 뒤의 실패는 이 서비스가 계속 재시도하며 journal에 남긴다. 시크릿 값을 바꾸면 DB 컨테이너가 다음에 시작될 때(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 반영되므로, 시크릿만 먼저 바꿔 두면 예고 없는 DB 재시작 때 비밀번호가 바뀌어 옛 값을 쓰는 복제본 · 원격 수집기의 인증이 깨질 수 있다.
-- **지표 수집기**: `storage_exporter_images`에 다이제스트를 넣은 수집기만 뜬다. 두 호스트의 node(9100), PostgreSQL 호스트의 postgres(9187), PgBouncer 호스트의 pgbouncer(9127)이고 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지다. 준비 게이트 뒤에 별도 systemd 서비스로 시작하므로 수집기의 pull · 기동 실패는 `READY`를 막지 않고 30초마다 재시도한다. 수집기 포트를 여는 보안 그룹 규칙은 아직 없어 호스트 밖에서는 닿지 않는다.
+- **지표 수집기**: `storage_exporter_images`에 다이제스트를 넣은 수집기만 뜬다. 두 호스트의 node(9100), PostgreSQL 호스트의 postgres(9187), PgBouncer 호스트의 pgbouncer(9127)이고 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지다. 준비 게이트 뒤에 별도 systemd 서비스로 시작하므로 수집기의 pull · 기동 실패는 `READY`를 막지 않고 30초마다 재시도한다. 수집기 포트를 여는 보안 그룹 규칙은 아직 없어 호스트 밖에서는 닿지 않는다. 켠 수집기는 EC2 태그에도 적힌다([지표 수집기와 수집 대상 태그](#지표-수집기와-수집-대상-태그)).
 - **DB 비밀번호 변경 주의**: 앱 계정과 DB는 데이터 볼륨의 첫 초기화 때만 만들어진다. 그 뒤 시크릿의 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남고, PgBouncer는 다음 재시작부터 새 비밀번호로 접속해 인증이 깨진다. 비밀번호를 바꾸려면 PostgreSQL 계정도 같은 값으로 바꿔야 한다.
 - **데이터 볼륨**: PostgreSQL용 암호화 EBS는 EC2와 별개로 관리하고 같은 AZ의 PostgreSQL EC2에만 연결한다. 부팅 스크립트는 파일시스템이 없을 때만 만들고 `/srv/postgres/pgdata`를 PGDATA로 쓴다. 볼륨이 마운트되지 않으면 컨테이너를 시작하지 않는다. 볼륨을 삭제하거나 교체하면 AWS가 마지막 스냅샷을 남긴다(`final_snapshot`). 스냅샷은 자동으로 지워지지 않으므로 필요 없으면 직접 정리한다.
 - **준비 게이트**: 각 EC2는 단계별 실패와 완료를 시리얼 콘솔에 `AIOPS-STORAGE <역할> FAIL <단계>` · `READY` 줄로 남긴다. apply는 호스트별 게이트로 각 EC2가 `READY`를 남길 때까지 최대 15분 기다리고(교체된 호스트만 다시 기다린다), 실패 줄이나 시간 초과면 단계 이름과 함께 실패한다. PostgreSQL은 앱 계정으로 자기 사설 IP에 `SELECT 1`이 되고 복제 · 모니터 계정의 비밀번호가 반영되어야, PgBouncer는 6432를 수신해야 준비된 것으로 본다. WAS 작업 정의와 서비스는 이 게이트 뒤에 만들어진다. 부팅 로그는 EC2의 `/var/log/aiops-storage.log`에 있다.
@@ -177,7 +177,7 @@ postgres_data_volume_size_gib = 20
 
 ## Redis 캐시 (컨테이너 호스트)
 
-`modules/container_host`는 표준 Amazon Linux 2023 EC2 한 대가 부팅 때 ECR 이미지를 다이제스트로 받아 systemd + Docker(`--network host`)로 실행하는 범용 모듈이다. 컨테이너 환경 변수는 평문 값(user data에 기록)과 Secrets Manager JSON 시크릿의 키(컨테이너를 시작할 때마다 호스트가 읽고 user data · 상태에는 ARN만 남는다)로 나눠 받는다. EC2 역할 · 인스턴스 프로필 이름은 `aiops-host-<이름>`이고 그 이미지의 pull과 지정한 시크릿 읽기만 허용한다. 시크릿을 지정하지 않으면 읽기 권한도 조회도 없다. 필요하면 시크릿 값을 읽기 전용 파일로 넘기고(`secret_files`), EC2가 교체돼도 남는 암호화 EBS 볼륨을 붙이고(`data_volume`, 삭제할 때 스냅샷), 컨테이너 종료 유예를 늘리고(`stop_timeout`, 기본 30초), 네트워크 인터페이스를 따로 둬 EC2가 교체돼도 사설 IP를 유지할 수 있다(`stable_address`). 준비 게이트 · AMI · 교체 규칙은 Storage와 같다(시리얼 콘솔의 `AIOPS-STORAGE <이름> FAIL <단계>` · `READY` 줄, 부팅 로그 `/var/log/aiops-storage.log`, 게이트는 `modules/storage/wait-ready.sh`를 그대로 쓴다).
+`modules/container_host`는 표준 Amazon Linux 2023 EC2 한 대가 부팅 때 ECR 이미지를 다이제스트로 받아 systemd + Docker(`--network host`)로 실행하는 범용 모듈이다. 컨테이너 환경 변수는 평문 값(user data에 기록)과 Secrets Manager JSON 시크릿의 키(컨테이너를 시작할 때마다 호스트가 읽고 user data · 상태에는 ARN만 남는다)로 나눠 받는다. EC2 역할 · 인스턴스 프로필 이름은 `aiops-host-<이름>`이고 그 이미지의 pull과 지정한 시크릿 읽기만 허용한다. 시크릿을 지정하지 않으면 읽기 권한도 조회도 없다. 필요하면 시크릿 값을 읽기 전용 파일로 넘기고(`secret_files`), EC2가 교체돼도 남는 암호화 EBS 볼륨을 붙이고(`data_volume`, 삭제할 때 스냅샷), 컨테이너 종료 유예를 늘리고(`stop_timeout`, 기본 30초), 지표 수집기를 함께 띄우고(`exporters`), 네트워크 인터페이스를 따로 둬 EC2가 교체돼도 사설 IP를 유지할 수 있다(`stable_address`). 준비 게이트 · AMI · 교체 규칙은 Storage와 같다(시리얼 콘솔의 `AIOPS-STORAGE <이름> FAIL <단계>` · `READY` 줄, 부팅 로그 `/var/log/aiops-storage.log`, 게이트는 `modules/storage/wait-ready.sh`를 그대로 쓴다).
 
 env는 이 모듈로 Redis 한 대를 기본 AZ의 Data private 서브넷에 올린다. 기본값인 `redis_image_digest = null`이면 Redis EC2 · 보안 그룹 · WAS의 Redis 설정을 모두 만들지 않는다.
 
@@ -238,6 +238,32 @@ mongodb_boot_generation      = 0
 
 배포 후 `terraform -chdir=env output mongodb`로 사설 주소 · 포트와 데이터 볼륨 ID를 확인할 수 있다.
 
+## 지표 수집기와 수집 대상 태그
+
+Redis · Nginx · MongoDB EC2의 지표 수집기는 `host_exporter_images`에 다이제스트를 넣은 것만 뜬다. Storage의 `storage_exporter_images`와는 별개 변수다. 아래 다이제스트는 형식을 보여주는 예시다. 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지이므로 그 태그의 다이제스트를 넣는다.
+
+```hcl
+host_exporter_images = {
+  node    = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  redis   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  nginx   = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+  mongodb = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+}
+```
+
+| 수집기 | EC2 | 포트 | 이미지 | 읽는 계정 |
+| --- | --- | --- | --- | --- |
+| `node` | 세 EC2 모두 | `9100` | `prom/node-exporter` | 없음 |
+| `redis` | Redis | `9121` | `oliver006/redis_exporter` | `REDIS_PASSWORD` |
+| `nginx` | Nginx | `9113` | `nginx/nginx-prometheus-exporter` | 없음 (`8081`의 상태 페이지) |
+| `mongodb` | MongoDB | `9216` | `percona/mongodb_exporter` | `MONGO_MONITOR_USER` · `MONGO_MONITOR_PASSWORD` |
+
+- **교체**: 다이제스트를 넣거나 바꾸거나 빼면 user data가 바뀌어 그 수집기가 도는 EC2가 교체된다. `node`는 세 EC2를 모두 교체한다. Redis EC2가 교체되면 새 주소 때문에 Nginx EC2도 교체된다. 비워 두면 EC2는 그대로다.
+- **준비 게이트**: `READY` 뒤에 별도 systemd 서비스(`aiops-<수집기>-exporter`)로 시작하므로 수집기의 pull · 기동 실패는 배포를 막지 않고 30초마다 재시도한다. 본체 이름과 같은 수집기는 본체 서비스를 재시작하면 함께 재시작한다.
+- **비밀**: 수집기에는 자기 계정만 담은 env 파일(`/run/aiops-host/<수집기>-exporter.env`, 0600)을 넘긴다. user data · 로그 · 프로세스 인자에는 남지 않지만, 본체 컨테이너와 마찬가지로 EC2의 root는 `docker inspect`로 볼 수 있다. 모듈의 `exporters`가 `secret_env`에 없는 변수를 가리키면 plan이 실패한다.
+- **태그**: 수집기를 켠 EC2에는 `MetricsRole`(`redis` · `nginx` · `mongodb` · `postgres` · `pgbouncer`)과 `MetricsTargets`(예: `node:9100 redis:9121`, 켠 수집기의 `<이름>:<포트>`를 이름순 · 공백 구분)가 붙는다. Storage EC2도 같다. 수집기가 없으면 두 태그도 없다. 태그만 바뀌는 변경은 EC2를 교체하지 않는다.
+- **보안 그룹**: 수집기 포트를 여는 규칙은 아직 없어 EC2 밖에서는 닿지 않는다.
+
 ## GitHub Actions 배포 준비
 
 [AWS 인증과 환경별 승인 설정](docs/deployment.md)을 참고한다. `deploy.yml`은 정적 키 secret으로 인증한다. 기본값에서는 bootstrap이 인증용 리소스를 생성하지 않는다.
@@ -246,7 +272,7 @@ mongodb_boot_generation      = 0
 
 PR 생성·업데이트와 `main` push 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
-`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, MongoDB, Observability 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
+`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, MongoDB, Host exporters, Observability 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive

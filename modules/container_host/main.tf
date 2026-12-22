@@ -14,6 +14,20 @@ locals {
     stop_timeout    = var.stop_timeout
     ready_command   = var.ready_command
     boot_generation = var.boot_generation
+    exporters = {
+      for name, exporter in var.exporters : name => {
+        env = exporter.env
+        run = join(" ", compact([
+          length(exporter.env) > 0 ? "--env-file /run/aiops-host/${name}-exporter.env" : "",
+          exporter.options, exporter.image, exporter.args,
+        ]))
+      }
+    }
+  }
+  # 모니터링 호스트가 이 태그로 수집 대상을 찾는다. 형식은 modules/storage 와 같다.
+  metrics_tags = length(var.exporters) == 0 ? {} : {
+    MetricsRole    = var.name
+    MetricsTargets = join(" ", [for name, exporter in var.exporters : "${name}:${exporter.port}"])
   }
 }
 
@@ -115,7 +129,7 @@ resource "aws_instance" "this" {
     volume_type = "gp3"
   }
 
-  tags = merge(var.tags, { Name = local.host_name })
+  tags = merge(var.tags, { Name = local.host_name }, local.metrics_tags)
 
   depends_on = [aws_iam_role_policy.this]
 
