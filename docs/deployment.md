@@ -187,7 +187,7 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 
 1. 현재 Terraform은 하나의 배포 계정에서 ALB, 서울 리전 ECR과 ACM, Route 53 퍼블릭 호스팅 영역을 관리하거나 조회한다. 이 계정에서 `jihodoo.shop` 인증서가 `ISSUED`이고 호스팅 영역의 네임서버가 가비아 위임과 일치하는지 확인한다. 기존 A 레코드는 자동으로 덮어쓰지 않는다.
 2. `TFVARS_JSON`에서 `was_https_enabled`를 생략하거나 `true`로 지정해 main의 수동 계획을 실행한다. HTTPS 443 리스너와 HTTP 리다이렉트를 확인한다. `module.compute.aws_route53_record.was[0]`은 퍼블릭 영역에 생성되고 별칭 대상은 ALB의 DNS 이름과 ALB의 호스팅 영역 ID를 사용해야 한다. ACM 검증 CNAME과 가비아 네임서버는 유지한다.
-3. 승인 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP의 GET 상태 점검은 기존 모니터링용으로 유지한다. 일반 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
+3. 승인 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP로 상태 검사 경로에 보내는 GET은 배포 후 확인(`scripts/verify.py`)이 ALB 주소로 쓰므로 301로 바꾸지 않고 그대로 WAS에 전달한다. 그 밖의 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
 4. 전환에 문제가 생기면 인증서를 지우지 않고 `was_https_enabled`만 false로 되돌린 계획을 검토한다. 이때 HTTPS와 관리 대상 A Alias가 제거되어 외부 서비스 접근이 중단된다. ECS와 HTTP 상태 점검은 유지된다.
 
 ## 웹 정적 호스팅 (CloudFront)
@@ -225,7 +225,7 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크 수와 리비전이 기대값과 일치하는지 검사한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.
 
 - **ECS 배포 도중 실패** 시 기존 배포 회로 차단기가 직전 완료 버전으로 복구를 시도한다. 최초 배포에는 돌아갈 완료 버전이 없을 수 있다. ECS 서비스 이벤트, 중지된 태스크 사유와 대상 그룹 상태를 확인한다. 이전 버전이 정상 응답해도 목표 리비전과 다르면 검사를 실패시킨다.
-- **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, 모니터링을 확인한다.
+- **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, WAS 로그(CloudWatch Logs `/ecs/<name>-was`)를 확인한다.
 - **이전 버전 복원** 시 일단 `WAS_CD_ENABLED`를 끈다. 정상 작동했던 태그와 다이제스트가 ECR에 남아 있는지 확인하고 그 두 값을 복원하는 PR을 만든다. 첫 릴리스를 단순 취소해 null로 만들면 런타임을 제거하는 계획이 될 수 있다. 병합 후 수동 실행에서 계획을 확인하고 팀원의 승인을 받는다. 복구된 버전의 상태를 확인한 뒤 자동 실행을 재개한다.
 
 배포 시나리오를 실제 AWS에서 검증할 때는 테스트용 환경에서 정상 릴리스, 의도한 상태 검사 실패, 이전 버전 복구, Git과 실제 배포 버전 일치 순서로 결과를 남긴다.

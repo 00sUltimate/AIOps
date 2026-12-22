@@ -54,7 +54,7 @@ rm -rf "$DOCKER_CONFIG"
 unset DOCKER_CONFIG
 
 # 컨테이너는 이 네트워크에서 이름으로 서로를 찾는다. 이미지의 기본 주소가 그 이름이다.
-docker network create aiops-monitoring
+docker network inspect aiops-monitoring >/dev/null 2>&1 || docker network create aiops-monitoring
 %{ if webhook_secret_arn != null ~}
 
 cat >"$base/env_file.py" <<'PYTHON'
@@ -89,7 +89,7 @@ StartLimitIntervalSec=0
 ExecStartPre=/usr/local/sbin/aiops-alertmanager-env
 %{ endif ~}
 ExecStartPre=-/usr/bin/docker rm -f ${name}
-ExecStart=/usr/bin/docker run --rm --name ${name} --network aiops-monitoring --pull never --read-only --cap-drop ALL --security-opt no-new-privileges ${container.options} ${container.image}
+ExecStart=/usr/bin/docker run --rm --name ${name} --network aiops-monitoring --pull never --read-only --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=3 ${container.options} ${container.image}
 ExecStop=/usr/bin/docker stop -t 30 ${name}
 Restart=always
 RestartSec=10

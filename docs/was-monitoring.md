@@ -30,7 +30,7 @@
    alertmanager_webhook_secret = { name = "aiops/example", key = "WEBHOOK_TOKEN" }
    ```
 
-   주소는 user data에 남으므로 비밀을 넣지 않는다. 토큰은 Alertmanager가 시작할 때마다 EC2가 시크릿에서 그 키 하나만 꺼내 `/run/aiops-monitoring/alertmanager.env`(0600)로 넘긴다. EC2의 root는 `docker inspect`로 볼 수 있다. 지금 보안 그룹은 80 · 443으로만 나가므로 다른 포트의 웹훅에는 아직 닿지 않는다.
+   주소는 user data에 남으므로 비밀을 넣지 않는다. 토큰은 Alertmanager가 시작할 때마다 EC2가 시크릿에서 그 키 하나만 꺼내 `/run/aiops-monitoring/alertmanager.env`(0600)로 넘긴다. Docker는 이 값을 컨테이너 설정(`/var/lib/docker/containers/<id>/config.v2.json`)에 평문으로 기록한다. 컨테이너가 도는 동안 루트 볼륨에 있고, 정상 종료하면 컨테이너와 함께 지워지지만 EC2나 Docker가 비정상 종료하면 꺼진 볼륨에 남는다. 토큰이 볼륨에 있는 동안 뜬 스냅샷에도 남는다. 루트 볼륨은 암호화되어 있고, EC2에서는 root만 이 파일이나 `docker inspect`로 토큰을 읽을 수 있다. 지금 보안 그룹은 80 · 443으로만 나가므로 다른 포트의 웹훅에는 아직 닿지 않는다.
 
 이전 입력 `observability_enabled`는 없어졌다. 배포 입력에 남아 있으면 지운다.
 

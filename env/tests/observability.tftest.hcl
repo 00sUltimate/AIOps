@@ -279,6 +279,77 @@ run "host_with_webhook" {
     )
     error_message = "The host must pass the URL and one key of the named secret, and may read only that secret."
   }
+
+  assert {
+    condition = alltrue(flatten([
+      for name, options in {
+        alertmanager = [
+          "--env-file /run/aiops-monitoring/alertmanager.env",
+          "--tmpfs /run/alertmanager:uid=65534,gid=65534,mode=0700",
+          "--mount type=bind,src=/srv/monitoring/alertmanager,dst=/alertmanager",
+        ]
+        grafana = [
+          "--env GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password",
+          "--mount type=bind,src=/opt/aiops-monitoring/grafana-admin-password,dst=/run/secrets/grafana-admin-password,readonly",
+          "--mount type=bind,src=/srv/monitoring/grafana,dst=/var/lib/grafana",
+        ]
+        prometheus = [
+          "--tmpfs /run/prometheus:uid=65534,gid=65534,mode=0700",
+          "--mount type=bind,src=/srv/monitoring/prometheus,dst=/prometheus",
+        ]
+        } : [
+        for option in concat(options, ["--network aiops-monitoring", "--log-opt max-size=10m --log-opt max-file=3"]) :
+        strcontains(one(regexall("(?m)^ExecStart=/usr/bin/docker run --rm --name ${name} .*$", aws_instance.monitoring[0].user_data)), " ${option} ")
+      ]
+    ]))
+    error_message = "Every container must join the shared network with bounded logs, keep its data on the host and get the paths and inputs its image needs."
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_instance.monitoring[0].user_data, "\ndocker network inspect aiops-monitoring >/dev/null 2>&1 || docker network create aiops-monitoring\n") &&
+      length(regexall("(?m)^Restart=always$", aws_instance.monitoring[0].user_data)) == 3
+    )
+    error_message = "The shared network must be created once and every unit must restart its container."
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_instance.monitoring[0].user_data, "\n  openssl rand -hex 24 | tr -d '\\n' > \"$base/grafana-admin-password\"\n") &&
+      length(regexall("> *\"\\$base/grafana-admin-password\"", aws_instance.monitoring[0].user_data)) == 1 &&
+      !strcontains(aws_instance.monitoring[0].user_data, "GF_SECURITY_ADMIN_PASSWORD=")
+    )
+    error_message = "The Grafana password must be random, made on the host and passed only as a file."
+  }
+}
+
+# host_with_webhook 이 만든 상태에 새 AMI 를 준다.
+run "new_ami_keeps_the_host" {
+  command = plan
+
+  module {
+    source = "../modules/observability"
+  }
+
+  variables {
+    images = {
+      prometheus   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      alertmanager = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      grafana      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+    alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
+    alertmanager_webhook_secret = { name = "aiops/core", key = "WEBHOOK_TOKEN" }
+  }
+
+  override_data {
+    target = data.aws_ssm_parameter.al2023[0]
+    values = { value = "ami-0fedcba9876543210" }
+  }
+
+  assert {
+    condition     = data.aws_ssm_parameter.al2023[0].value == "ami-0fedcba9876543210" && aws_instance.monitoring[0].ami == "ami-0123456789abcdef0"
+    error_message = "A new AMI must not replace the host and its local metrics."
+  }
 }
 
 run "env_plans_nothing_by_default" {
