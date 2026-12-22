@@ -48,7 +48,22 @@ output "storage_placement" {
     data_subnet_availability_zone = aws_subnet.data[local.primary_zone_id].availability_zone
   }
 
-  depends_on = [aws_route.data_default, aws_vpc_security_group_ingress_rule.nat_app]
+  depends_on = [
+    aws_route.data_default,
+    aws_route_table_association.data,
+    aws_vpc_security_group_ingress_rule.nat_app,
+  ]
+}
+
+# ECS 에이전트는 NAT로 API에 닿아야 태스크 정지를 보고한다. 경로가 먼저 지워지면 서비스 삭제가 DRAINING에서 멈춘다.
+output "app_placement" {
+  description = "Private app subnets for the ECS runtime and monitoring host, available once they route through the NAT instance"
+  value = {
+    primary_subnet_id   = aws_subnet.app[local.primary_zone_id].id
+    scale_out_subnet_id = aws_subnet.app[local.scale_out_zone_id].id
+  }
+
+  depends_on = [aws_route.app_default, aws_route_table_association.app]
 }
 
 output "scale_out" {

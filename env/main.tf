@@ -56,8 +56,8 @@ module "compute" {
   tags                         = var.tags
   vpc_id                       = module.network.vpc_id
   public_subnet_ids            = values(module.network.public_subnet_ids)
-  primary_app_subnet_id        = module.network.primary.app_subnet_id
-  scale_out_app_subnet_id      = module.network.scale_out.app_subnet_id
+  primary_app_subnet_id        = module.network.app_placement.primary_subnet_id
+  scale_out_app_subnet_id      = module.network.app_placement.scale_out_subnet_id
   alb_security_group_id        = module.common.security_group_ids.alb
   app_security_group_id        = module.common.security_group_ids.app
   app_instance_profile_name    = module.common.app_instance_profile_name
@@ -198,7 +198,7 @@ module "observability" {
   tags            = var.tags
   enabled         = var.observability_enabled
   vpc_id          = module.network.vpc_id
-  app_subnet_id   = module.network.primary.app_subnet_id
+  app_subnet_id   = module.network.app_placement.primary_subnet_id
   alb_dns_name    = module.compute.alb_dns_name
   app_health_path = var.app_health_path
 }
