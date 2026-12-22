@@ -52,6 +52,11 @@ output "nginx" {
   value       = local.nginx_host
 }
 
+output "mongodb" {
+  description = "Private MongoDB address and port and the persistent data volume, null while disabled"
+  value       = length(module.mongodb) == 0 ? null : { host = module.mongodb[0].private_ip, port = 27017, data_volume_id = module.mongodb[0].data_volume_id }
+}
+
 output "observability" {
   description = "WAS probe target and monitoring host for Session Manager"
   value = {

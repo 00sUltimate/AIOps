@@ -196,3 +196,25 @@ run "common_security_with_exclusive_nginx" {
     error_message = "With an exclusive Nginx the app must reach the data tier only through Nginx, on both endpoints of every connection."
   }
 }
+
+run "common_security_with_mongodb" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name            = "aiops"
+    vpc_id          = "vpc-0123456789abcdef0"
+    mongodb_enabled = true
+  }
+
+  assert {
+    condition = (
+      toset(keys(output.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres", "mongodb"]) &&
+      toset(output.internal_connections) == toset(["alb_to_app", "app_to_pgbouncer", "app_to_postgres", "pgbouncer_to_postgres"]) &&
+      length([for rule in aws_vpc_security_group_ingress_rule.internal : rule if rule.security_group_id == output.security_group_ids.mongodb]) == 0 &&
+      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.mongodb]) == toset(["mongodb-80", "mongodb-443"])
+    )
+    error_message = "MongoDB must accept no connection yet and reach only the web on TCP 80 and 443."
+  }
+}

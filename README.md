@@ -12,7 +12,7 @@ modules/common         공용 Security Group · IAM role/policy
 modules/network        VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute        ECR · ECS on EC2 · WAS · ALB
 modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
-modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구에 사용)
+modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB에 사용)
 modules/redis_ha       단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
 modules/mongodb_ha     단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
 modules/observability  Prometheus · Grafana
@@ -73,7 +73,7 @@ VPC의 기본 주소 범위는 `10.42.0.0/16`이다. 두 가용 영역(AZ)에 �
 
 선택한 두 AZ 중 첫 번째는 기본 배치 구역(`primary`)이다. NAT와 앞으로 배포할 기본 EC2는 이 구역에 둔다. 두 번째는 확장 구역(`scale_out`)이다. Public, app, data 서브넷과 라우팅을 미리 준비하고 초기 EC2는 배치하지 않는다. 이후 AI가 앱 용량을 늘릴 때 두 번째 AZ의 app private 서브넷을 대상으로 연결한다.
 
-EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 다른 포트는 전달하지 않는다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 app · data 서브넷의 외부 연결이 영향을 받는다. data 서브넷에서 실제로 나가는 호스트는 80 · 443 egress가 열린 Storage(PgBouncer · PostgreSQL) · Redis · Nginx EC2뿐이다.
+EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 다른 포트는 전달하지 않는다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 app · data 서브넷의 외부 연결이 영향을 받는다. data 서브넷에서 실제로 나가는 호스트는 80 · 443 egress가 열린 Storage(PgBouncer · PostgreSQL) · Redis · Nginx · MongoDB EC2뿐이다.
 
 배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 NAT 인스턴스로 가는 기본 경로가 있다.
 
@@ -93,6 +93,8 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
 
 `nginx_image_digest`를 지정하면 `WAS → Nginx`와 `Nginx → PgBouncer · PostgreSQL · Redis`가 같은 포트(`6432` · `5432` · `6379`)로 추가된다. WAS에서 세 호스트로 직접 가는 규칙은 `nginx_exclusive = true`일 때 없어진다. [Nginx 절](#nginx-데이터-계층의-유일한-입구) 참고.
+
+`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기지만 아직 어떤 연결도 받지 않는다.
 
 `app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결과 위 Nginx의 세 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
@@ -175,7 +177,7 @@ postgres_data_volume_size_gib = 20
 
 ## Redis 캐시 (컨테이너 호스트)
 
-`modules/container_host`는 표준 Amazon Linux 2023 EC2 한 대가 부팅 때 ECR 이미지를 다이제스트로 받아 systemd + Docker(`--network host`)로 실행하는 범용 모듈이다. 컨테이너 환경 변수는 평문 값(user data에 기록)과 Secrets Manager JSON 시크릿의 키(컨테이너를 시작할 때마다 호스트가 읽고 user data · 상태에는 ARN만 남는다)로 나눠 받는다. EC2 역할 · 인스턴스 프로필 이름은 `aiops-host-<이름>`이고 그 이미지의 pull과 지정한 시크릿 읽기만 허용한다. 시크릿을 지정하지 않으면 읽기 권한도 조회도 없다. 준비 게이트 · AMI · 교체 규칙은 Storage와 같다(시리얼 콘솔의 `AIOPS-STORAGE <이름> FAIL <단계>` · `READY` 줄, 부팅 로그 `/var/log/aiops-storage.log`, 게이트는 `modules/storage/wait-ready.sh`를 그대로 쓴다).
+`modules/container_host`는 표준 Amazon Linux 2023 EC2 한 대가 부팅 때 ECR 이미지를 다이제스트로 받아 systemd + Docker(`--network host`)로 실행하는 범용 모듈이다. 컨테이너 환경 변수는 평문 값(user data에 기록)과 Secrets Manager JSON 시크릿의 키(컨테이너를 시작할 때마다 호스트가 읽고 user data · 상태에는 ARN만 남는다)로 나눠 받는다. EC2 역할 · 인스턴스 프로필 이름은 `aiops-host-<이름>`이고 그 이미지의 pull과 지정한 시크릿 읽기만 허용한다. 시크릿을 지정하지 않으면 읽기 권한도 조회도 없다. 필요하면 시크릿 값을 읽기 전용 파일로 넘기고(`secret_files`), EC2가 교체돼도 남는 암호화 EBS 볼륨을 붙이고(`data_volume`, 삭제할 때 스냅샷), 컨테이너 종료 유예를 늘리고(`stop_timeout`, 기본 30초), 네트워크 인터페이스를 따로 둬 EC2가 교체돼도 사설 IP를 유지할 수 있다(`stable_address`). 준비 게이트 · AMI · 교체 규칙은 Storage와 같다(시리얼 콘솔의 `AIOPS-STORAGE <이름> FAIL <단계>` · `READY` 줄, 부팅 로그 `/var/log/aiops-storage.log`, 게이트는 `modules/storage/wait-ready.sh`를 그대로 쓴다).
 
 env는 이 모듈로 Redis 한 대를 기본 AZ의 Data private 서브넷에 올린다. 기본값인 `redis_image_digest = null`이면 Redis EC2 · 보안 그룹 · WAS의 Redis 설정을 모두 만들지 않는다.
 
@@ -216,6 +218,26 @@ nginx_boot_generation = 0
 
 배포 후 `terraform -chdir=env output nginx`로 Nginx 사설 주소를 확인할 수 있다.
 
+## MongoDB (코어 저장소)
+
+`mongodb_image_digest`를 지정하면 같은 컨테이너 호스트 모듈로 MongoDB 한 대(`t3.small`, 단일 멤버 replica set `rs0`)를 Data private 서브넷에 올린다. 기본값 null이면 EC2 · 데이터 볼륨 · 보안 그룹이 없다. 3대 모의 환경인 `mongodb_ha`와는 별개다.
+
+```hcl
+mongodb_image_digest         = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+mongodb_data_volume_size_gib = 20
+mongodb_boot_generation      = 0
+```
+
+- **계정**: `data_secret_name` 시크릿(기본 `aiops/data`)의 `MONGO_*` 키에서 관리자 · 모니터 · 코어 계정과 keyFile을 읽는다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝나고, 사유는 부팅 로그에 키 이름으로 남는다. 코어 계정은 `aiops` DB에만 읽기 · 쓰기 권한을 가진다. 접속 주소는 `mongodb://<코어 계정>@<사설 주소>:27017/aiops`다.
+- **비밀번호 교체**: 모니터 · 코어 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다.
+- **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 두 계정을 맞춰야 준비된 것으로 본다.
+- **보안 그룹**: 받는 연결이 없고 부팅용 80 · 443 egress만 연다. 코어와 모니터링을 올릴 때 27017과 지표 포트를 연다.
+- **데이터와 주소**: 데이터는 별도 암호화 EBS 볼륨에 저장하고 사설 IP는 별도 네트워크 인터페이스에 고정한다. 둘 다 EC2가 교체돼도 남으므로 replica set이 같은 데이터와 멤버 주소로 다시 PRIMARY가 된다. 교체되는 동안에는 MongoDB가 중단된다.
+- **한계**: replica set은 등록된 멤버 주소로만 뜬다. `mongodb_image_digest`를 null로 되돌리면 볼륨과 인터페이스가 삭제되고 마지막 스냅샷만 남는다. 다시 켜면 빈 볼륨과 새 주소로 시작한다. 스냅샷을 복원하면 옛 주소가 등록돼 있어 멤버 주소를 직접 고쳐야 하고, 서브넷 변경으로 인터페이스가 교체될 때도 같다.
+- **선행 조건**: `tripadvisor/mongodb` 이미지 게시, 시크릿의 `MONGO_*` 키, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#mongodb-선행-조건).
+
+배포 후 `terraform -chdir=env output mongodb`로 사설 주소 · 포트와 데이터 볼륨 ID를 확인할 수 있다.
+
 ## GitHub Actions 배포 준비
 
 [AWS 인증과 환경별 승인 설정](docs/deployment.md)을 참고한다. `deploy.yml`은 정적 키 secret으로 인증한다. 기본값에서는 bootstrap이 인증용 리소스를 생성하지 않는다.
@@ -224,7 +246,7 @@ nginx_boot_generation = 0
 
 PR 생성·업데이트와 `main` push 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
-`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, Observability 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
+`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, MongoDB, Observability 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive

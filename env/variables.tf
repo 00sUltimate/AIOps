@@ -94,7 +94,7 @@ variable "redis_image_digest" {
 
 variable "data_secret_name" {
   type        = string
-  description = "Data tier Secrets Manager JSON secret: REDIS_PASSWORD for the Redis host, PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD for the storage hosts"
+  description = "Data tier Secrets Manager JSON secret: REDIS_PASSWORD for the Redis host, PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD for the storage hosts, MONGO_* for the MongoDB host"
   default     = "aiops/data"
   nullable    = false
 }
@@ -148,6 +148,36 @@ variable "nginx_boot_generation" {
   validation {
     condition     = var.nginx_boot_generation >= 0 && floor(var.nginx_boot_generation) == var.nginx_boot_generation
     error_message = "nginx_boot_generation must be a non-negative integer."
+  }
+}
+
+variable "mongodb_image_digest" {
+  type        = string
+  description = "ECR digest of tripadvisor/mongodb. Null skips the MongoDB host, its data volume and its security group. Returning to null deletes the volume after a snapshot."
+  default     = null
+
+  validation {
+    condition     = var.mongodb_image_digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", var.mongodb_image_digest))
+    error_message = "mongodb_image_digest must be a SHA-256 digest such as sha256:<64 hex>."
+  }
+}
+
+variable "mongodb_data_volume_size_gib" {
+  type        = number
+  description = "Size of the persistent MongoDB data volume in GiB"
+  default     = 20
+  nullable    = false
+}
+
+variable "mongodb_boot_generation" {
+  type        = number
+  description = "Raise to replace the MongoDB host after a failed boot or to apply changed account passwords. The data volume is kept."
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.mongodb_boot_generation >= 0 && floor(var.mongodb_boot_generation) == var.mongodb_boot_generation
+    error_message = "mongodb_boot_generation must be a non-negative integer."
   }
 }
 

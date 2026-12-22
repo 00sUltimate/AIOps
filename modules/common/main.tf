@@ -6,10 +6,11 @@ locals {
     postgres  = "Private PostgreSQL database"
     redis     = "Private Redis cache"
     nginx     = "Single entry to the data tier"
+    mongodb   = "Private MongoDB store of the core"
   }
-  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled }
+  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled, mongodb = var.mongodb_enabled }
   security_groups    = { for workload, description in local.all_security_groups : workload => description if lookup(local.optional_workloads, workload, true) }
-  data_workloads     = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx"])
+  data_workloads     = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx", "mongodb"])
 
   web_ports = toset(["80", "443"])
 
