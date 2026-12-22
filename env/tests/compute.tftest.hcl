@@ -256,7 +256,11 @@ run "cutover_after_certificate_issued" {
       one(one(aws_lb_listener.http[0].default_action).redirect).protocol == "HTTPS" &&
       length(aws_lb_listener_rule.health) == 1 && !data.aws_route53_zone.was[0].private_zone &&
       aws_route53_record.was[0].name == output.https_host && !aws_route53_record.was[0].allow_overwrite &&
-      one(aws_route53_record.was[0].alias).name == output.alb_dns_name
+      aws_route53_record.was[0].type == "A" &&
+      aws_route53_record.was[0].zone_id == "Z1234567890" &&
+      one(aws_route53_record.was[0].alias).name == output.alb_dns_name &&
+      one(aws_route53_record.was[0].alias).zone_id == "ZALB123" &&
+      one(aws_route53_record.was[0].alias).evaluate_target_health
     )
     error_message = "Only an issued certificate can enable the public ALB alias, HTTPS listener and canonical HTTP redirect."
   }

@@ -100,8 +100,8 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 `env/was-release.auto.tfvars.json`에 실제 WAS 커밋 태그와 이미지 다이제스트가 지정되어 있다. Terraform은 이 파일을 자동으로 읽으므로 `app_image_tag = null`이어도 ECS 배포를 계획한다. 서울 리전의 기존 `tripadvisor/was-api` 저장소에서 다이제스트가 일치하는지 확인한다. 전체 계획과 [첫 배포 및 HTTPS 전환 절차](docs/deployment.md#was-릴리스)를 먼저 확인한다.
 
 1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키 5개만 읽는다.
-2. 인증서가 검증 중이면 `was_https_enabled = false`를 유지한다. 외부에서는 ALB의 `GET /healthz`로 기동 상태만 확인한다. WAS는 사설 서브넷의 8080 포트에서 동작한다.
-3. 인증서 발급 후 `was_https_enabled = true`로 별도 계획을 검토한다. HTTPS 443과 `jihodoo.shop` A Alias가 생긴다. HTTP는 기존 모니터링용 상태 점검을 유지하고 그 외 요청을 HTTPS로 보낸다.
+2. 검토된 WAS 릴리스는 기본적으로 Route 53의 `jihodoo.shop` A 별칭을 ALB에 연결하고 HTTPS 443 리스너를 만든다. 배포 계정에 서울 ACM 발급 인증서와 퍼블릭 호스팅 영역이 있는지 확인하고 수동 계획을 검토한다. HTTP는 `GET /healthz`를 유지하고 그 외 요청을 HTTPS로 보낸다.
+3. 인증서가 검증 중이면 `was_https_enabled = false`를 명시해 ALB의 HTTP 상태 점검만 허용한다. 발급 후 이 설정을 제거하거나 `true`로 변경한다. `was_release = null`인 실습 환경에서는 기본적으로 DNS를 생성하지 않는다.
 
 ### 임시 WAS 실습
 

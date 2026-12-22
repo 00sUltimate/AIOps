@@ -1,4 +1,4 @@
-# No ACM or Route 53 lookup on the first, HTTP health-only deployment.
+# HTTP health-only deployments skip both ACM and Route 53 lookups.
 data "aws_acm_certificate" "was" {
   count = local.https ? 1 : 0
 
