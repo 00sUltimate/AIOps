@@ -148,7 +148,7 @@ variable "stop_timeout" {
 
 variable "ready_command" {
   type        = string
-  description = "Shell command run on the host after the container starts. The host reports READY once it succeeds within about 4 minutes."
+  description = "Shell command run on the host after the container starts. The host reports READY once it succeeds. It is tried 46 times, 5 seconds apart, and its own run time adds to the 15 minute limit of the gate."
   nullable    = false
 }
 

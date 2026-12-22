@@ -73,6 +73,8 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 
 - 배포 키: `tripadvisor/mongodb`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`. `aiops-host-*` 역할의 `iam:PassRole`과 `aiops/data`의 `secretsmanager:DescribeSecret`은 Redis 때 추가한 범위에 든다. 데이터 볼륨의 생성 · 연결 · 삭제 스냅샷은 Storage가 쓰는 EBS 권한과 같다.
 - 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `mongodb_boot_generation`을 1 올려 다시 적용한다. MongoDB EC2만 교체되고 데이터 볼륨과 사설 IP는 유지된다.
+- mongod는 떴는데 PRIMARY가 되지 않으면 `FAIL`이 아니라 준비 게이트의 15분 시간 초과로 끝난다. 준비 확인 한 번이 mongod 대기 약 120초와 PRIMARY 대기 약 60초까지 쓸 수 있고, 실패하면 다시 시도하기 때문이다. 복구 방법은 위와 같다.
+- 부팅 로그에 `Authentication failed`가 남고 `FAIL ready`로 끝나면 시크릿의 관리자 비밀번호가 DB와 다른지 먼저 확인한다. **데이터가 없는 첫 부팅**이었다면 관리자 계정이 만들어지기 전에 초기화가 끊긴 볼륨일 수 있다. 증상은 같지만 `mongodb_boot_generation`을 올려도 낫지 않는다. 이때는 `mongodb_image_digest`를 null로 적용했다가 다시 켜서 빈 볼륨으로 시작한다(스냅샷이 하나 남는다). 데이터가 있는 볼륨에는 쓰지 않는다.
 
 ### Nginx 전환
 
@@ -113,8 +115,8 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 같은 화면에서 destroy만 선택하면 `terraform plan -destroy`로 삭제 계획만 만들고 끝난다. 요약 제목에 `DESTROY`가 표시된다. destroy와 apply를 함께 선택하면 일반 적용과 같이 `aiops-apply` 승인 뒤 삭제 계획을 다시 만들고, 지문과 main 커밋이 일치할 때만 삭제한다. 삭제 뒤에는 배포 후 확인을 건너뛴다.
 
-- 삭제 방지(`prevent_destroy`)가 걸린 리소스(MongoDB 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
-- Storage의 PostgreSQL 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않고, 다시 적용해도 복원하지 않으므로 DB는 빈 상태로 새로 초기화된다.
+- 삭제 방지(`prevent_destroy`)가 걸린 리소스(`mongodb_ha`의 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
+- Storage의 PostgreSQL 데이터 볼륨과 `mongodb_image_digest`로 만든 MongoDB 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않고, 다시 적용해도 복원하지 않으므로 DB는 빈 상태로 새로 초기화된다.
 - ECS 태스크 정의는 `skip_destroy = true`라 삭제 뒤에도 태스크 정의 리비전이 AWS에 남는다.
 - 삭제 계획도 data source를 읽으므로 검토된 릴리스 이미지, Storage 이미지, WAS 시크릿, 인증서처럼 조회 대상이 먼저 사라졌으면 삭제 계획이 실패할 수 있다.
 - bootstrap이 관리하는 상태 버킷과 잠금 테이블은 대상이 아니다.

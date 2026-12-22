@@ -128,11 +128,30 @@ run "mongodb_host_wiring" {
   }
 
   assert {
-    condition = (
-      strcontains(module.mongodb[0].wiring.ready_command, "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4) && ") &&
-      endswith(module.mongodb[0].wiring.ready_command, " && docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh")
-    )
+    condition = module.mongodb[0].wiring.ready_command == join(" && ", [
+      "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
+      "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
+      "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
+    ])
     error_message = "READY must wait for rs-init.sh to register the private address and find a writable primary."
+  }
+}
+
+run "mongodb_output" {
+  command = plan
+
+  variables {
+    mongodb_image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  }
+
+  override_module {
+    target  = module.mongodb
+    outputs = { private_ip = "10.42.32.50", data_volume_id = "vol-0123456789abcdef0" }
+  }
+
+  assert {
+    condition     = output.mongodb == { host = "10.42.32.50", port = 27017, data_volume_id = "vol-0123456789abcdef0" }
+    error_message = "The output must give the address and data volume of the MongoDB host."
   }
 }
 

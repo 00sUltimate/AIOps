@@ -169,14 +169,14 @@ run "host_without_volume_or_interface" {
     condition = (
       length(aws_ebs_volume.data) == 0 && length(aws_volume_attachment.data) == 0 && length(aws_network_interface.this) == 0 && output.data_volume_id == null &&
       !strcontains(aws_instance.this.user_data, "/srv/") && !strcontains(aws_instance.this.user_data, "--mount") &&
-      strcontains(aws_instance.this.user_data, "ExecStop=/usr/bin/docker stop -t 30 redis\n")
+      strcontains(aws_instance.this.user_data, "ExecStop=/usr/bin/docker stop -t 30 redis\nRestart=always\n")
     )
     error_message = "Without a data volume and secret files the host must plan no volume or separate interface, mount nothing and keep the 30 second stop timeout."
   }
 }
 
 # user data는 볼륨 ID 때문에 plan에서 미정이라, 모듈의 local.bootstrap에 고정 값을 더해 같은 템플릿을 렌더한다.
-# 볼륨 ID가 템플릿과 연결에 그대로 넘어가는지, 준비 게이트가 볼륨 연결을 기다리는지는 이 방법으로 단언할 수 없다.
+# 볼륨 ID가 실제로 넘어가는지는 아래 volume_and_interface_wiring이 확인한다.
 run "data_volume_and_secret_files" {
   command = plan
 
@@ -207,20 +207,20 @@ run "data_volume_and_secret_files" {
       for text in [
         "device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0\n",
         "if [ \"$probe\" -eq 2 ]; then\n  mkfs.xfs \"$device\"\nelif [ \"$probe\" -ne 0 ]; then\n  false\nfi\n",
+        "|| echo \"UUID=$uuid /srv/redis xfs defaults,nofail 0 0\" >>/etc/fstab\n",
         "mountpoint -q /srv/redis\n# 마운트 뒤에만 만들어 루트 디스크 초기화를 막는다.\ninstall -d -m 0700 /srv/redis/data\n",
         "RequiresMountsFor=/srv/redis\nStartLimitIntervalSec=0\n\n[Service]\nExecStartPre=/usr/bin/mountpoint -q /srv/redis\nExecStartPre=/usr/local/sbin/aiops-host-env\n",
         "\"secret_env\":{\"KEYFILE\":\"KEYFILE\",\"REDIS_PASSWORD\":\"REDIS_PASSWORD\"}",
         "sed -n 's/^KEYFILE=//p' /run/aiops-host/redis.env.tmp >/run/aiops-host/redis-KEYFILE\nsed -i '/^KEYFILE=/d' /run/aiops-host/redis.env.tmp\nmv /run/aiops-host/redis.env.tmp /run/aiops-host/redis.env\n",
         "--env-file /run/aiops-host/redis.env --mount type=bind,src=/srv/redis/data,dst=/data/db --mount type=bind,src=/run/aiops-host/redis-KEYFILE,dst=/run/secrets/keyfile,readonly 123456789012.dkr.ecr",
-        "ExecStop=/usr/bin/docker stop -t 40 redis\n",
+        "ExecStop=/usr/bin/docker stop -t 40 redis\nTimeoutStopSec=90\n",
       ] : strcontains(templatefile("../modules/container_host/bootstrap.sh.tftpl", merge(local.bootstrap, { volume_serial = "vol0" })), text)
     ])
     error_message = "The boot script must mount the volume before the container, never format a disk it cannot read, hand secret files over as files only and use the stop timeout."
   }
 }
 
-# 인스턴스에 붙는 인터페이스의 ID와 사설 주소는 plan에서 미정이라 개수 · 장치 번호까지만 단언한다.
-# 인스턴스의 서브넷 · 보안 그룹 · 공인 IP 인자를 비웠는지도 단언할 수 없다. 남아 있으면 모의 provider는 통과시키고 실제 plan이 충돌 오류로 거부한다.
+# plan에서 미정인 값 (인터페이스 ID · 사설 주소 · 비운 인자) 은 아래 volume_and_interface_wiring이 확인한다.
 run "stable_address" {
   command = plan
 
@@ -243,6 +243,72 @@ run "stable_address" {
       output.wiring.subnet_id == var.subnet_id && output.wiring.security_group_ids == toset([var.security_group_id])
     )
     error_message = "A stable address must come from a separate interface in the supplied subnet and security group that is the primary interface of the host and outlives it."
+  }
+}
+
+# plan에서 미정인 ID를 고정해 모의 apply로 배선을 확인한다. target이 준비 게이트를 빼므로 local-exec는 실행되지 않는다.
+# 그래서 게이트가 볼륨 연결을 기다리는지 (depends_on) 는 단언할 수 없다.
+run "volume_and_interface_wiring" {
+  command = apply
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  plan_options {
+    target = [aws_volume_attachment.data]
+  }
+
+  variables {
+    stable_address = true
+    data_volume    = { size_gib = 30, availability_zone = "ap-northeast-2a", container_path = "/data/db" }
+  }
+
+  override_resource {
+    target = aws_ebs_volume.data
+    values = { id = "vol-0123456789abcdef0" }
+  }
+
+  override_resource {
+    target = aws_network_interface.this
+    values = { id = "eni-0123456789abcdef0", private_ip = "10.42.32.50" }
+  }
+
+  # 설정이 비운 인자에만 이 값이 들어간다. 설정에 남아 있으면 그 값이 보여 아래 단언이 실패한다.
+  # 실제 AWS에서는 남은 인자가 첫 생성의 plan을 통과하고 apply의 인스턴스 단계에서 실패한다.
+  override_resource {
+    target = aws_instance.this
+    values = {
+      id                          = "i-0123456789abcdef0"
+      private_ip                  = "10.42.32.99"
+      subnet_id                   = "subnet-unset"
+      vpc_security_group_ids      = ["sg-unset"]
+      associate_public_ip_address = true
+    }
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_instance.this.user_data, "device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0123456789abcdef0\n") &&
+      aws_volume_attachment.data[0].volume_id == "vol-0123456789abcdef0" &&
+      aws_volume_attachment.data[0].instance_id == "i-0123456789abcdef0"
+    )
+    error_message = "The boot script must look for the same volume that is attached to the host."
+  }
+
+  assert {
+    condition = (
+      one(aws_instance.this.network_interface).network_interface_id == "eni-0123456789abcdef0" &&
+      aws_instance.this.subnet_id == "subnet-unset" &&
+      aws_instance.this.vpc_security_group_ids == toset(["sg-unset"]) &&
+      aws_instance.this.associate_public_ip_address
+    )
+    error_message = "A host with a stable address must use the separate interface and leave the subnet, security group and public address arguments to it."
+  }
+
+  assert {
+    condition     = output.private_ip == "10.42.32.50" && output.data_volume_id == "vol-0123456789abcdef0"
+    error_message = "The outputs must give the address of the separate interface and the data volume."
   }
 }
 

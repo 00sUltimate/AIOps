@@ -121,6 +121,9 @@ ExecStartPre=/usr/local/sbin/aiops-host-env
 ExecStartPre=-/usr/bin/docker rm -f ${name}
 ExecStart=/usr/bin/docker run --rm --name ${name} --network host --pull never --env-file /run/aiops-host/${name}.env%{ if data_path != null } --mount type=bind,src=/srv/${name}/data,dst=${data_path}%{ endif }%{ for path, key in secret_files } --mount type=bind,src=/run/aiops-host/${name}-${key},dst=${path},readonly%{ endfor } ${image}
 ExecStop=/usr/bin/docker stop -t ${stop_timeout} ${name}
+%{ if data_path != null ~}
+TimeoutStopSec=90
+%{ endif ~}
 Restart=always
 RestartSec=10
 
