@@ -21,6 +21,12 @@ def required(name):
 def fingerprint(plan, backend):
     # The time of planning changes while a review is pending.
     stable = {k: v for k, v in plan.items() if k != "timestamp"}
+    # Terraform can enumerate the same references in a different order.
+    # Sort whole references only. The steps inside an attribute path are ordered.
+    if stable.get("relevant_attributes"):
+        stable["relevant_attributes"] = sorted(
+            stable["relevant_attributes"], key=lambda ref: json.dumps(ref, sort_keys=True)
+        )
     return hashlib.sha256(json.dumps([backend, stable], sort_keys=True).encode()).hexdigest()
 
 

@@ -17,6 +17,34 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 deploy.require_match(reviewed, changed, "main-1", "main-1")
 
+    def test_reference_order_is_stable_without_mutating_the_plan(self):
+        resource = "module.compute.aws_lb.app[0]"
+        zone = {"resource": resource, "attribute": ["zone_id"]}
+        dns = {"resource": resource, "attribute": ["dns_name"]}
+        plan = {"relevant_attributes": [zone, dns]}
+        reviewed = deploy.fingerprint(plan, [])
+        self.assertEqual(plan["relevant_attributes"], [zone, dns])
+        rerun = deploy.fingerprint({"relevant_attributes": [dns, zone]}, [])
+        deploy.require_match(reviewed, rerun, "main-1", "main-1")
+
+    def test_changed_references_and_replacement_order_still_require_review(self):
+        ref = {"resource": "module.compute.aws_lb_listener.http[0]",
+               "attribute": ["default_action", 0, "type"]}
+        plan = {
+            "relevant_attributes": [ref],
+            "resource_changes": [{"change": {"actions": ["create", "delete"]}}],
+        }
+        reviewed = deploy.fingerprint(plan, [])
+        for changed in (
+            dict(plan, relevant_attributes=[]),
+            dict(plan, relevant_attributes=[ref, ref]),
+            dict(plan, relevant_attributes=[dict(ref, resource="other")]),
+            dict(plan, relevant_attributes=[dict(ref, attribute=["type", 0, "default_action"])]),
+            dict(plan, resource_changes=[{"change": {"actions": ["delete", "create"]}}]),
+        ):
+            with self.subTest(changed=changed), self.assertRaises(SystemExit):
+                deploy.require_match(reviewed, deploy.fingerprint(changed, []), "main-1", "main-1")
+
     def test_rejects_stale_ref(self):
         with self.assertRaises(SystemExit):
             deploy.require_match("digest", "digest", "new", "old")
