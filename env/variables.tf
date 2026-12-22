@@ -123,3 +123,35 @@ variable "was_release" {
     error_message = "A release needs a full commit tag and an expected SHA-256 digest."
   }
 }
+
+variable "web_bucket_name" {
+  type        = string
+  description = "Existing S3 bucket holding the web bundle. Null skips the CloudFront web distribution."
+  default     = null
+
+  validation {
+    condition     = var.web_bucket_name == null ? true : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.web_bucket_name))
+    error_message = "web_bucket_name must be a valid S3 bucket name."
+  }
+}
+
+variable "web_domain" {
+  type        = string
+  description = "Public web domain served by CloudFront. A us-east-1 ACM certificate must exist for it."
+  default     = "www.jihodoo.shop"
+  nullable    = false
+}
+
+variable "web_zone_name" {
+  type        = string
+  description = "Public Route 53 hosted zone that contains web_domain"
+  default     = "jihodoo.shop"
+  nullable    = false
+}
+
+variable "web_api_origin_domain" {
+  type        = string
+  description = "HTTPS domain that CloudFront forwards /api/* to. It must match the deployed WAS domain."
+  default     = "api.jihodoo.shop"
+  nullable    = false
+}

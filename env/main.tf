@@ -29,6 +29,22 @@ module "compute" {
   app_health_path              = var.app_health_path
 }
 
+module "web" {
+  count  = var.web_bucket_name == null ? 0 : 1
+  source = "../modules/web"
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  name              = var.name
+  tags              = var.tags
+  bucket_name       = var.web_bucket_name
+  domain            = var.web_domain
+  zone_name         = var.web_zone_name
+  api_origin_domain = var.web_api_origin_domain
+}
+
 module "storage" {
   source = "../modules/storage"
 

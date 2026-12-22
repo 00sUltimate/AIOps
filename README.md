@@ -15,6 +15,7 @@ modules/storage       PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이�
 modules/redis_ha      단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
 modules/mongodb_ha    단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
 modules/observability Prometheus · Grafana
+modules/web           기존 S3 웹 번들용 CloudFront · www 별칭 · /api/* 전달 (선택)
 ```
 
 `network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드, WAS 헬스 체크용 `observability` 코드가 준비되어 있다.

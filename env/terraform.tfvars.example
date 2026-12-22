@@ -28,6 +28,12 @@ redis_ha = null
 # 단일 AZ MongoDB 모의 환경. 영속 볼륨과 AMI 요건은 modules/mongodb_ha/README.md 참고.
 mongodb_ha = null
 
+# 기존 웹 번들 버킷과 us-east-1 ACM 인증서를 준비한 뒤 지정한다. docs/deployment.md 참고.
+web_bucket_name = null
+# web_domain            = "www.jihodoo.shop"
+# web_zone_name         = "jihodoo.shop"
+# web_api_origin_domain = "api.jihodoo.shop"
+
 # Compute의 WAS가 준비된 뒤 모니터링을 켠다.
 observability_enabled = false
 

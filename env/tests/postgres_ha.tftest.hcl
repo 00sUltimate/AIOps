@@ -25,6 +25,10 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "us_east_1"
+}
+
 run "disabled_with_legacy_storage" {
   command = plan
   variables {

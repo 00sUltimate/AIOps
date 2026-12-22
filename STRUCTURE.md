@@ -39,7 +39,8 @@ AIOps/
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   │   ├── observability.tftest.hcl # 사설 모니터링 배치와 검사 대상 테스트
-│   │   └── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
+│   │   ├── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
+│   │   └── web.tftest.hcl          # 웹 CloudFront 켜짐 조건·/api/* 전달 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── examples/
@@ -75,12 +76,18 @@ AIOps/
 │   │   ├── outputs.tf
 │   │   ├── variables.tf
 │   │   └── versions.tf
-│   └── storage/                   # PostgreSQL·PgBouncer 배치 기반
-│       ├── ebs.tf                 # 암호화 데이터 볼륨과 연결
-│       ├── main.tf
+│   ├── storage/                   # PostgreSQL·PgBouncer 배치 기반
+│   │   ├── ebs.tf                 # 암호화 데이터 볼륨과 연결
+│   │   ├── main.tf
+│   │   ├── outputs.tf
+│   │   ├── variables.tf
+│   │   └── versions.tf
+│   └── web/                       # 기존 S3 웹 번들용 CloudFront·www 별칭 (선택)
+│       ├── main.tf                # 배포·OAC·버킷 정책·SPA 함수·Route 53 별칭
 │       ├── outputs.tf
+│       ├── spa.js                 # 확장자 없는 경로를 /index.html로 바꾸는 함수
 │       ├── variables.tf
-│       └── versions.tf
+│       └── versions.tf            # us-east-1 provider 별칭 요구
 ├── scripts/
 │   ├── bootstrap.py              # bootstrap 상태 판별·적용·상태 이전과 보존
 │   ├── deploy.py                 # 계획 비교와 승인 후 적용

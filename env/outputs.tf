@@ -49,3 +49,11 @@ output "observability" {
     probe_url   = module.observability.probe_url
   }
 }
+
+output "web" {
+  description = "CloudFront distribution serving the web bundle, null while disabled"
+  value = {
+    distribution_id          = one(module.web[*].distribution.id)
+    distribution_domain_name = one(module.web[*].distribution.domain_name)
+  }
+}
