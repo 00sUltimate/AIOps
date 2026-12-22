@@ -70,7 +70,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 1. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.nginx[0]`과 `app_to_nginx_*` · `nginx_to_*` 규칙 생성, WAS 작업 정의 교체를 확인한다. 직접 규칙 삭제나 PgBouncer · PostgreSQL · Redis EC2 교체가 있으면 승인하지 않는다. 이 단계에서 WAS가 롤백되어도 직접 경로가 살아 있어 중단되지 않는다.
 2. WAS가 Nginx 경로로 안정됐는지 확인한다.
    - DB: ECS 서비스가 새 작업 정의 리비전으로 실행 중이고 `/healthz`가 200이어야 한다. 배포 워크플로의 배포 후 확인이 둘 다 검사하며, 롤백됐으면 리비전 불일치로 실패한다.
-   - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 CloudWatch Logs `/ecs/<name>-was`의 새 태스크 스트림에 `failed, falling back to source` 경고가 없어야 한다.
+   - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 CloudWatch Logs `/ecs/<name>-was`의 새 태스크 스트림에 `failed, falling back to source` 경고가 없어야 한다. 새 태스크의 첫 호출은 연결을 맺다가 경고를 한 번 남길 수 있으니, 이어진 호출에서도 나오면 실패로 본다.
 3. `nginx_exclusive = true`를 넣고 적용한다. 계획은 `module.common`의 `app_to_pgbouncer` · `app_to_postgres` · `app_to_redis` 규칙 삭제(ingress · egress 합쳐 6개)뿐이어야 한다.
 
 되돌리기는 역순이다. 먼저 `nginx_exclusive = false`를 적용해 직접 규칙을 되살리고, 다음에 `nginx_image_digest = null`을 적용한다. `nginx_exclusive = true`인 채로 다이제스트를 null로 바꾸면 plan이 실패하므로 순서를 건너뛸 수 없다.
@@ -79,6 +79,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 | --- | --- |
 | Nginx 다이제스트 변경, `nginx_boot_generation` 증가, 컨테이너 호스트 부팅 템플릿 수정 | 옛 Nginx 삭제부터 새 Nginx 준비와 WAS 서비스 갱신까지 DB · Redis 전부 |
 | PgBouncer · PostgreSQL · Redis 교체 | 그 호스트의 교체 시간에 위 구간이 이어진다 |
+| Nginx가 교체되는 적용에서 새 WAS 태스크가 실패 | ECS가 되돌리는 직전 작업 정의는 삭제된 옛 Nginx 주소를 가리켜 롤백으로 복구되지 않는다. 원인을 고쳐 다시 적용할 때까지 |
 | 되돌리기의 두 번째 적용 (`nginx_image_digest = null`) | Nginx가 먼저 삭제되므로 WAS 서비스가 직접 주소로 갱신될 때까지 |
 
 Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `nginx_boot_generation`을 1 올려 다시 적용한다. 처음 켤 때 실패했다면 WAS는 아직 직접 경로를 쓰고 있어 중단되지 않는다.
