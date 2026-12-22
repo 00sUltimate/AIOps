@@ -50,7 +50,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 `redis_image_digest`를 지정하기 전에 아래를 준비한다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.
 
 - 서울 리전 ECR의 `tripadvisor/redis` 저장소에 DockerSource 이미지를 게시하고 그 다이제스트를 `TFVARS_JSON`의 `redis_image_digest`에 넣는다.
-- Secrets Manager의 `aiops/data` JSON 시크릿(다른 이름은 `redis_secret_name`)에 `REDIS_PASSWORD`를, WAS 시크릿 `aiops/was`에도 같은 값의 `REDIS_PASSWORD`를 넣는다. 큰따옴표 · 역슬래시 · 줄바꿈은 쓰지 않는다(이미지가 기동을 거부한다). Redis를 켜면 WAS 태스크가 `REDIS_PASSWORD` 키를 요구하므로 키가 없으면 태스크가 뜨지 않는다.
+- Secrets Manager의 `aiops/data` JSON 시크릿(다른 이름은 `redis_secret_name`)에 `REDIS_PASSWORD`를, WAS 시크릿 `aiops/was`에도 같은 값의 `REDIS_PASSWORD`를 넣는다. 큰따옴표 · 역슬래시 · 줄바꿈은 쓰지 않는다(이미지가 기동을 거부한다). `${`도 쓰지 않는다(앱이 값을 Spring placeholder로 다시 해석할 수 있다). Redis를 켜면 WAS 태스크가 `REDIS_PASSWORD` 키를 요구하므로 키가 없으면 태스크가 뜨지 않는다.
 - 배포 키: Redis EC2 역할(`aiops-host-*`)의 `iam:PassRole`(`ec2.amazonaws.com` 한정), `tripadvisor/redis`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, `aiops/data`의 `secretsmanager:DescribeSecret`. 역할 · 인라인 정책 · 인스턴스 프로필 관리와 준비 게이트의 `ec2:GetConsoleOutput`은 기존 범위에 든다.
 - 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `redis_boot_generation`을 1 올려 다시 적용한다. Redis EC2만 교체되고 캐시는 비어서 시작한다.
 

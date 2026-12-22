@@ -5,18 +5,18 @@
 ## 구조
 
 ```
-bootstrap/            state 용 S3 버킷 + DynamoDB lock 테이블 (자기 state 도 그 버킷에, Actions 수동 실행)
-env/                  배포 시 실행하는 루트 모듈 + 배포 값 예시 (backend.hcl · tfvars)
-                      환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
-modules/common        공용 Security Group · IAM role/policy
-modules/network       VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
-modules/compute       ECR · ECS on EC2 · WAS · ALB
-modules/storage       PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
+bootstrap/             state 용 S3 버킷 + DynamoDB lock 테이블 (자기 state 도 그 버킷에, Actions 수동 실행)
+env/                   배포 시 실행하는 루트 모듈 + 배포 값 예시 (backend.hcl · tfvars)
+                       환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
+modules/common         공용 Security Group · IAM role/policy
+modules/network        VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
+modules/compute        ECR · ECS on EC2 · WAS · ALB
+modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
 modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시에 사용)
-modules/redis_ha      단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
-modules/mongodb_ha    단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
-modules/observability Prometheus · Grafana
-modules/web           기존 S3 웹 번들용 CloudFront · www 별칭 · /api/* 전달 (선택)
+modules/redis_ha       단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
+modules/mongodb_ha     단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
+modules/observability  Prometheus · Grafana
+modules/web            기존 S3 웹 번들용 CloudFront · www 별칭 · /api/* 전달 (선택)
 ```
 
 `network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드, WAS 헬스 체크용 `observability` 코드가 준비되어 있다.
@@ -178,7 +178,7 @@ redis_boot_generation = 0
 - **비밀번호**: Redis EC2는 `redis_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
 - **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만 받고, 부팅용 80 · 443 egress만 연다.
 - **준비 확인**: 컨테이너 안에서 비밀번호로 인증한 `redis-cli ping`이 `PONG`을 돌려줘야 준비된 것으로 본다. WAS 작업 정의는 이 게이트 뒤에 만들어진다.
-- **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다.
+- **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다. 교체되는 동안(옛 EC2 삭제 → 새 EC2 준비 → WAS 작업 정의 갱신) WAS는 사라진 주소를 가리켜 캐시 조회가 실패하고 DB로 조회한다.
 - **선행 조건**: `tripadvisor/redis` 이미지 게시, 두 시크릿의 `REDIS_PASSWORD`, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#redis-선행-조건).
 
 배포 후 `terraform -chdir=env output redis`로 Redis 사설 주소와 포트를 확인할 수 있다.

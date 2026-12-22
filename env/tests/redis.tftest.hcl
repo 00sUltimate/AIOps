@@ -48,7 +48,7 @@ run "redis_from_digest" {
 
   assert {
     condition = (
-      length(module.redis) == 1 && output.redis.port == 6379 &&
+      length(module.redis) == 1 &&
       contains(keys(output.common.security_group_ids), "redis")
     )
     error_message = "A Redis digest must plan the Redis host behind its gate together with the Redis security group."

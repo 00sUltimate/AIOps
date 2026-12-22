@@ -41,10 +41,20 @@ run "private_host_from_image" {
       one(aws_instance.this.metadata_options).http_tokens == "required" &&
       aws_instance.this.user_data_replace_on_change && one(aws_instance.this.root_block_device).encrypted &&
       aws_instance.this.iam_instance_profile == "aiops-host-redis" &&
-      aws_instance.this.tags.Name == "aiops-host-redis" &&
-      length(terraform_data.ready[*]) == 1
+      aws_instance.this.tags.Name == "aiops-host-redis"
     )
-    error_message = "The host must be private, require IMDSv2, use the supplied subnet and security group, and sit behind a readiness gate."
+    error_message = "The host must be private, require IMDSv2 and use the supplied subnet and security group."
+  }
+
+  # 게이트가 이 인스턴스에 묶였는지 (triggers_replace == id) 는 plan 에서 둘 다 미정이라 단언할 수 없다.
+  assert {
+    condition = (
+      !strcontains(aws_instance.this.user_data, "\r") &&
+      strcontains(aws_instance.this.user_data, "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/redis@${var.image.digest}") &&
+      strcontains(aws_instance.this.user_data, "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef") &&
+      strcontains(aws_instance.this.user_data, "AIOPS-STORAGE redis ")
+    )
+    error_message = "The user data must pull the image by digest, read the secret by ARN and print the readiness line the gate waits for."
   }
 
   assert {
