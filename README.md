@@ -298,7 +298,7 @@ host_exporter_images = {
 
 ## 검증
 
-PR 생성·업데이트와 `main` push 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
+PR 생성·업데이트 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
 `env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, MongoDB, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 

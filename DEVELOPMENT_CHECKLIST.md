@@ -69,7 +69,7 @@
 
 ## 7. CI/CD 완성
 
-- [x] PR과 main push에서 Terraform fmt, bootstrap·env validate, 다섯 모듈의 모의 테스트를 실행하도록 구성한다.
+- [x] PR에서 Terraform fmt, bootstrap·env validate, 다섯 모듈의 모의 테스트를 실행하도록 구성한다.
 - [ ] 백엔드 레포에서 PR 시 애플리케이션 테스트가 실행되는지 확인한다.
 - [x] 기존 ECR을 조회하고 WAS가 설정한 상태 검사 경로를 사용하도록 구성한다.
 - [x] bootstrap에 plan과 apply용 선택적 OIDC 역할 정의를 둔다. 현재 `deploy.yml`은 정적 키로 인증하며 이 역할을 쓰지 않는다.
