@@ -99,6 +99,30 @@ WantedBy=multi-user.target
 UNIT
 %{ endfor ~}
 
+cat >"$base/discover_targets.py" <<'PYTHON'
+${discover_targets}
+PYTHON
+cat >/etc/systemd/system/aiops-discover-targets.service <<'UNIT'
+[Unit]
+Description=Prometheus target discovery
+
+[Service]
+Type=oneshot
+Environment=AWS_DEFAULT_REGION=${region}
+ExecStart=/usr/bin/python3 /opt/aiops-monitoring/discover_targets.py /etc/monitoring/targets ${join(" ", discovery_args)}
+UNIT
+cat >/etc/systemd/system/aiops-discover-targets.timer <<'UNIT'
+[Unit]
+Description=Prometheus target discovery every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 systemctl daemon-reload
 # --now 의 시작 실패가 나머지 유닛의 시작을 막지 않게 한 번에 켠다.
-systemctl enable --now %{ for name in keys(containers) }aiops-${name}.service %{ endfor }
+systemctl enable --now %{ for name in keys(containers) }aiops-${name}.service %{ endfor }aiops-discover-targets.timer

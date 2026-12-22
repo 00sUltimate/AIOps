@@ -85,6 +85,8 @@ resource "aws_instance" "monitoring" {
     }
     webhook_secret_arn = one(data.aws_secretsmanager_secret.webhook[*].arn)
     env_file           = file("${path.module}/../container_host/env_file.py")
+    discover_targets   = file("${path.module}/discover_targets.py")
+    discovery_args     = concat([var.vpc_id], var.was_service == null ? [] : [var.was_service.cluster, var.was_service.service])
     alertmanager_config = jsonencode({
       environment = { AIOPS_WEBHOOK_URL = var.alertmanager_webhook_url }
       secret_env  = { AIOPS_WEBHOOK_TOKEN = try(var.alertmanager_webhook_secret.key, null) }

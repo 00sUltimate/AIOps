@@ -43,14 +43,14 @@ variable "nginx_enabled" {
 
 variable "mongodb_enabled" {
   type        = bool
-  description = "Create the MongoDB security group and its web egress. No connection to it is allowed yet."
+  description = "Create the MongoDB security group and its web egress. Only the monitoring host may connect to it, on the exporter ports."
   default     = false
   nullable    = false
 }
 
 variable "monitoring_enabled" {
   type        = bool
-  description = "Create the monitoring host security group and its web egress. No connection from or to it is allowed yet."
+  description = "Create the monitoring host security group, its web egress and its connections to the exporters and the WAS metrics port. No connection to it is allowed yet."
   default     = false
   nullable    = false
 }

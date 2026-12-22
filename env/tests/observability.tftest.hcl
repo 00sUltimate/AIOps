@@ -7,6 +7,10 @@ mock_provider "aws" {
     defaults = { partition = "aws" }
   }
 
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+
   mock_data "aws_secretsmanager_secret" {
     defaults = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/core-abcdef" }
   }
@@ -70,6 +74,7 @@ variables {
   region            = "ap-northeast-2"
   app_subnet_id     = "subnet-0123456789abcdef0"
   security_group_id = "sg-0123456789abcdef0"
+  vpc_id            = "vpc-0123456789abcdef0"
 
   # env 루트 실행용
   aws_account_id                = "123456789012"
@@ -170,14 +175,27 @@ run "host_without_webhook" {
       !strcontains(aws_instance.monitoring[0].user_data, "secretsmanager") &&
       length(data.aws_secretsmanager_secret.webhook) == 0 &&
       toset(flatten([for statement in jsondecode(aws_iam_role_policy.monitoring[0].policy).Statement : statement.Action])) == toset([
-        "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
+        "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability", "ec2:DescribeInstances",
       ]) &&
       toset(jsondecode(aws_iam_role_policy.monitoring[0].policy).Statement[1].Resource) == toset([
         "arn:aws:ecr:ap-northeast-2:123456789012:repository/tripadvisor/prometheus",
         "arn:aws:ecr:ap-northeast-2:123456789012:repository/tripadvisor/grafana",
       ])
     )
-    error_message = "Without the webhook inputs there must be no Alertmanager unit and no permission to read a secret or its image."
+    error_message = "Without the webhook inputs there must be no Alertmanager unit and no permission to read a secret or its image, and without a WAS no permission on ECS."
+  }
+
+  # 셸이 해석하지 않는 heredoc 안에 스크립트 원문이 그대로 있어야 한다.
+  assert {
+    condition = (
+      strcontains(aws_instance.monitoring[0].user_data, "\ncat >\"$base/discover_targets.py\" <<'PYTHON'\n${replace(file("../modules/observability/discover_targets.py"), "\r\n", "\n")}\nPYTHON\n") &&
+      strcontains(aws_instance.monitoring[0].user_data, "\nExecStart=/usr/bin/python3 /opt/aiops-monitoring/discover_targets.py /etc/monitoring/targets vpc-0123456789abcdef0\n") &&
+      strcontains(aws_instance.monitoring[0].user_data, "\nType=oneshot\nEnvironment=AWS_DEFAULT_REGION=ap-northeast-2\n") &&
+      strcontains(aws_instance.monitoring[0].user_data, "/etc/systemd/system/aiops-discover-targets.timer <<'UNIT'\n") &&
+      strcontains(aws_instance.monitoring[0].user_data, "\nOnCalendar=minutely\nAccuracySec=1s\n") &&
+      length(regexall("(?m)^systemctl enable --now .* aiops-discover-targets\\.timer$", aws_instance.monitoring[0].user_data)) == 1
+    )
+    error_message = "The host must carry the discovery script and run it every minute, limited to its VPC."
   }
 
   # 쓰지 않는 Alertmanager 이미지도 게시됐는지는 plan에서 확인한다.
@@ -244,6 +262,32 @@ run "host_with_webhook" {
     }
     alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
     alertmanager_webhook_secret = { name = "aiops/core", key = "WEBHOOK_TOKEN" }
+    was_service                 = { cluster = "aiops-was", service = "aiops-was" }
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_instance.monitoring[0].user_data, "\nExecStart=/usr/bin/python3 /opt/aiops-monitoring/discover_targets.py /etc/monitoring/targets vpc-0123456789abcdef0 aiops-was aiops-was\n") &&
+      [
+        for statement in jsondecode(aws_iam_role_policy.monitoring[0].policy).Statement : jsonencode(statement)
+        if length(regexall("\"(ec2|ecs):", jsonencode(statement))) > 0
+        ] == [
+        jsonencode({ Effect = "Allow", Action = "ec2:DescribeInstances", Resource = "*" }),
+        jsonencode({
+          Effect    = "Allow"
+          Action    = ["ecs:ListTasks", "ecs:DescribeTasks"]
+          Resource  = "*"
+          Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:ap-northeast-2:123456789012:cluster/aiops-was" } }
+        }),
+      ]
+    )
+    error_message = "Discovery may only describe instances and read the tasks of the WAS cluster."
+  }
+
+  # EC2의 한도는 base64 이전 16384 바이트다. 주석이 한글이라 글자 수로는 재지 못한다.
+  assert {
+    condition     = length(base64encode(aws_instance.monitoring[0].user_data)) <= 21844
+    error_message = "The largest user data must fit the 16 KiB limit."
   }
 
   assert {
@@ -339,6 +383,7 @@ run "new_ami_keeps_the_host" {
     }
     alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
     alertmanager_webhook_secret = { name = "aiops/core", key = "WEBHOOK_TOKEN" }
+    was_service                 = { cluster = "aiops-was", service = "aiops-was" }
   }
 
   override_data {
@@ -374,6 +419,7 @@ run "env_attaches_the_shared_security_group" {
       alertmanager = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
       grafana      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
     }
+    app_image_tag = "temporary-was-v1"
   }
 
   override_module {
@@ -391,9 +437,30 @@ run "env_attaches_the_shared_security_group" {
     }
   }
 
+  override_module {
+    target = module.network
+    outputs = {
+      data_route_table_id = "rtb-0123456789abcdef0"
+      vpc_id              = "vpc-0123456789abcdef0"
+      vpc_cidr            = "10.42.0.0/16"
+      public_subnet_ids   = { apne2-az1 = "subnet-00000000000000001", apne2-az2 = "subnet-00000000000000002" }
+      app_subnet_ids      = { apne2-az1 = "subnet-00000000000000003", apne2-az2 = "subnet-00000000000000004" }
+      data_subnet_ids     = { apne2-az1 = "subnet-00000000000000005", apne2-az2 = "subnet-00000000000000006" }
+      primary             = { app_subnet_id = "subnet-00000000000000003", data_subnet_id = "subnet-00000000000000005" }
+      scale_out           = { app_subnet_id = "subnet-00000000000000004" }
+      app_placement       = { primary_subnet_id = "subnet-00000000000000003", scale_out_subnet_id = "subnet-00000000000000004" }
+      storage_placement   = { data_subnet_id = "subnet-00000000000000005", data_subnet_availability_zone = "ap-northeast-2a" }
+    }
+  }
+
   assert {
     condition     = module.observability.monitoring_sg_id == "sg-00000000000000005" && !output.observability.alertmanager_enabled
     error_message = "The host must use the monitoring security group of the common module and run no Alertmanager without the webhook inputs."
+  }
+
+  assert {
+    condition     = module.observability.discovery == { vpc_id = "vpc-0123456789abcdef0", was_service = { cluster = "aiops-was", service = "aiops-was" } }
+    error_message = "Discovery must be limited to the VPC of this deployment and look at the ECS cluster and service of the WAS."
   }
 }
 
@@ -406,6 +473,8 @@ run "env_wiring" {
     }
     alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
     alertmanager_webhook_secret = { name = "aiops/core", key = "WEBHOOK_TOKEN" }
+    # 탐색 입력이 compute 모듈에 의존한다. 모듈이 만드는 저장소는 prevent_destroy라 테스트가 정리하지 못한다.
+    existing_ecr_repository_name = "tripadvisor/was-api"
   }
 
   # 다른 모듈의 local-exec과 무관하게 관측 모듈과 그 의존만 적용한다.

@@ -2,6 +2,10 @@ data "aws_partition" "current" {
   count = local.enabled ? 1 : 0
 }
 
+data "aws_caller_identity" "current" {
+  count = local.enabled ? 1 : 0
+}
+
 resource "aws_iam_role" "monitoring" {
   count = local.enabled ? 1 : 0
 
@@ -34,7 +38,7 @@ resource "aws_iam_instance_profile" "monitoring" {
   tags = var.tags
 }
 
-# 부팅 때 실행할 이미지만 받고, Alertmanager 가 있을 때만 웹훅 토큰의 secret 하나를 읽는다.
+# 부팅 때 실행할 이미지만 받고, Alertmanager 가 있을 때만 웹훅 토큰의 secret 하나를 읽는다. 나머지는 수집 대상 조회용이다.
 resource "aws_iam_role_policy" "monitoring" {
   count = local.enabled ? 1 : 0
 
@@ -52,6 +56,19 @@ resource "aws_iam_role_policy" "monitoring" {
         Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
         Resource = [for name in keys(local.container_options) : data.aws_ecr_repository.this[name].arn]
       },
+      # DescribeInstances 는 리소스 수준 제한을 지원하지 않는다.
+      { Effect = "Allow", Action = "ec2:DescribeInstances", Resource = "*" },
+      ], [
+      for service in var.was_service[*] : {
+        Effect   = "Allow"
+        Action   = ["ecs:ListTasks", "ecs:DescribeTasks"]
+        Resource = "*"
+        Condition = {
+          ArnEquals = {
+            "ecs:cluster" = "arn:${data.aws_partition.current[0].partition}:ecs:${var.region}:${data.aws_caller_identity.current[0].account_id}:cluster/${service.cluster}"
+          }
+        }
+      }
     ])
   })
 }
