@@ -1,6 +1,43 @@
 locals {
   # Nginx를 켜면 WAS는 데이터 계층에 Nginx 주소로만 접속한다. 포트는 같다.
   nginx_host = one(module.nginx[*].private_ip)
+
+  # DockerSource의 exporters · node-exporter compose 조각과 같은 이미지 · 옵션을 쓴다. node 밖의 이름은 그 호스트에만 뜬다.
+  host_exporter_catalog = {
+    node = {
+      image   = "prom/node-exporter"
+      port    = 9100
+      options = "--pid host --volume /:/host:ro,rslave"
+      args    = "--path.rootfs=/host"
+    }
+    redis = {
+      image   = "oliver006/redis_exporter"
+      port    = 9121
+      options = "--env REDIS_ADDR=redis://127.0.0.1:6379"
+      # /scrape?target=는 요청이 지정한 주소로 Redis 비밀번호를 보낸다.
+      args = "--disable-scrape-endpoint"
+      env  = { REDIS_PASSWORD = "REDIS_PASSWORD" }
+    }
+    nginx = {
+      image = "nginx/nginx-prometheus-exporter"
+      port  = 9113
+      args  = "--nginx.scrape-uri=http://127.0.0.1:8081/nginx_status"
+    }
+    mongodb = {
+      image   = "percona/mongodb_exporter"
+      port    = 9216
+      options = "--env MONGODB_URI=mongodb://127.0.0.1:27017/admin?directConnection=true"
+      args    = "--collector.diagnosticdata --collector.replicasetstatus"
+      env     = { MONGODB_USER = "MONGO_MONITOR_USER", MONGODB_PASSWORD = "MONGO_MONITOR_PASSWORD" }
+    }
+  }
+  host_exporters = {
+    for host in ["redis", "nginx", "mongodb"] : host => {
+      for name, exporter in local.host_exporter_catalog :
+      name => merge(exporter, { image = "${exporter.image}@${var.host_exporter_images[name]}" })
+      if contains(["node", host], name) && lookup(var.host_exporter_images, name, null) != null
+    }
+  }
 }
 
 module "network" {
@@ -89,6 +126,7 @@ module "redis" {
   secret_env        = { REDIS_PASSWORD = "REDIS_PASSWORD" }
   ready_command     = "docker exec redis sh -c 'REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping' | grep -qx PONG"
   boot_generation   = var.redis_boot_generation
+  exporters         = local.host_exporters["redis"]
 }
 
 # 준비 확인은 수신 여부만 본다. 업스트림까지 확인하면 DB가 잠깐 내려간 동안 Nginx 부팅이 실패한다.
@@ -110,6 +148,7 @@ module "nginx" {
   }
   ready_command   = "for port in 6432 5432 6379; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
   boot_generation = var.nginx_boot_generation
+  exporters       = local.host_exporters["nginx"]
 }
 
 # rs-init.sh는 여러 번 돌려도 되고 쓰기 가능한 PRIMARY와 계정까지 확인해야 성공하므로 초기화와 준비 확인을 겸한다.
@@ -149,6 +188,7 @@ module "mongodb" {
     "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
   ])
   boot_generation = var.mongodb_boot_generation
+  exporters       = local.host_exporters["mongodb"]
 }
 
 module "observability" {

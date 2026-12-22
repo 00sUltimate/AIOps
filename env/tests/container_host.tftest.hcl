@@ -158,6 +158,26 @@ run "reject_secret_env_without_secret" {
   expect_failures = [var.secret_env]
 }
 
+# 수집기가 없는 호스트의 user data가 한 바이트라도 바뀌면 운영 중인 Redis · Nginx · MongoDB EC2가 교체된다.
+# 교체를 의도한 변경이면 해시를 새 값으로 고친다.
+run "user_data_without_exporters_is_pinned" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  assert {
+    condition     = sha256(aws_instance.this.user_data) == "b5278b73ed8393dd4ea02e4cd79fd71931bdde515a8fd707f8beb17bcb12247e"
+    error_message = "The user data of a host without exporters changed, which replaces every running host."
+  }
+
+  assert {
+    condition     = aws_instance.this.tags == tomap({ Name = "aiops-host-redis" })
+    error_message = "A host without exporters must not be tagged as a metrics target."
+  }
+}
+
 run "host_without_volume_or_interface" {
   command = plan
 
@@ -218,6 +238,222 @@ run "data_volume_and_secret_files" {
     ])
     error_message = "The boot script must mount the volume before the container, never format a disk it cannot read, hand secret files over as files only and use the stop timeout."
   }
+
+  assert {
+    condition     = sha256(replace(templatefile("../modules/container_host/bootstrap.sh.tftpl", merge(local.bootstrap, { volume_serial = "vol0" })), "\r\n", "\n")) == "ed022f1ee2bb23cb6ad83c4ceaac779ec3e57e95b286bdef0e6c5a031e15b7f5"
+    error_message = "The user data of a host with a data volume and secret files but no exporters changed, which replaces every running host."
+  }
+}
+
+# 부팅 스크립트의 READY 뒤 전체를 비교해 수집기가 준비 게이트를 막을 수 없는 자리에 있고 유닛의 모든 줄이 맞는지 확인한다.
+run "exporters_beside_container" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    tags       = { Project = "test" }
+    secret_env = { REDIS_PASSWORD = "REDIS_PASSWORD", MONITOR_USER = "SECRET_KEY_OF_USER" }
+    exporters = {
+      node = {
+        image   = "prom/node-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        port    = 9100
+        options = "--pid host --volume /:/host:ro,rslave"
+        args    = "--path.rootfs=/host"
+      }
+      redis = {
+        image   = "oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        port    = 9121
+        options = "--env REDIS_ADDR=redis://127.0.0.1:6379"
+        env     = { EXPORTER_PASSWORD = "REDIS_PASSWORD", EXPORTER_USER = "MONITOR_USER" }
+      }
+    }
+  }
+
+  assert {
+    condition     = split("\nready\nmark READY\n", aws_instance.this.user_data)[1] == <<-EOT
+
+      # 수집기는 부가 기능이라 여기부터의 실패는 FAIL로 남기지 않는다. 이미지 pull도 유닛이 재시도한다.
+      trap - EXIT
+      cat >/etc/systemd/system/aiops-node-exporter.service <<'UNIT'
+      [Unit]
+      Description=node exporter container
+      Requires=docker.service
+      After=docker.service network-online.target
+      Wants=network-online.target
+      StartLimitIntervalSec=0
+
+      [Service]
+      ExecStartPre=-/usr/bin/docker rm -f node-exporter
+      ExecStart=/usr/bin/docker run --rm --name node-exporter --network host --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges --pid host --volume /:/host:ro,rslave prom/node-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111 --path.rootfs=/host
+      ExecStop=/usr/bin/docker stop node-exporter
+      # 본체 재시작이 수집기 종료를 기다리므로 상한을 둔다.
+      TimeoutStopSec=10
+      Restart=always
+      RestartSec=30
+
+      [Install]
+      WantedBy=multi-user.target
+      UNIT
+      cat >/etc/systemd/system/aiops-redis-exporter.service <<'UNIT'
+      [Unit]
+      Description=redis exporter container
+      Requires=docker.service
+      After=docker.service network-online.target
+      Wants=network-online.target
+      # 본체 컨테이너가 다시 뜨면 env 파일도 새로 쓰이므로 함께 재시작한다.
+      After=aiops-redis.service
+      PartOf=aiops-redis.service
+      StartLimitIntervalSec=0
+
+      [Service]
+      ExecStartPre=-/usr/bin/docker rm -f redis-exporter
+      ExecStart=/usr/bin/docker run --rm --name redis-exporter --network host --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges --env-file /run/aiops-host/redis-exporter.env --env REDIS_ADDR=redis://127.0.0.1:6379 oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222
+      ExecStop=/usr/bin/docker stop redis-exporter
+      # 본체 재시작이 수집기 종료를 기다리므로 상한을 둔다.
+      TimeoutStopSec=10
+      Restart=always
+      RestartSec=30
+
+      [Install]
+      WantedBy=multi-user.target
+      # PartOf는 시작을 전파하지 않는다. 본체를 멈췄다가 다시 시작해도 돌아오게 한다.
+      WantedBy=aiops-redis.service
+      UNIT
+      systemctl daemon-reload
+      systemctl enable --now aiops-node-exporter.service
+      systemctl enable --now aiops-redis-exporter.service
+    EOT
+    error_message = "Exporters must start after READY with the FAIL trap cleared, run by digest with their own options, and only the one named like the host may follow its container."
+  }
+
+  assert {
+    condition = strcontains(aws_instance.this.user_data, <<-EOT
+        python3 /opt/aiops-host/env_file.py /opt/aiops-host/config.json >/run/aiops-host/redis.env.tmp
+      # 수집기에는 자기 변수만 넘긴다.
+      {
+        sed -n 's/^REDIS_PASSWORD=/EXPORTER_PASSWORD=/p' /run/aiops-host/redis.env.tmp
+        sed -n 's/^MONITOR_USER=/EXPORTER_USER=/p' /run/aiops-host/redis.env.tmp
+      } >/run/aiops-host/redis-exporter.env
+      mv /run/aiops-host/redis.env.tmp /run/aiops-host/redis.env
+    EOT
+    )
+    error_message = "Only the named secret variables may be handed to the exporter that asks for them, under its own names."
+  }
+
+  assert {
+    condition     = aws_instance.this.tags == tomap({ Project = "test", Name = "aiops-host-redis", MetricsRole = "redis", MetricsTargets = "node:9100 redis:9121" })
+    error_message = "The instance must be tagged with its role and the job and port of every exporter it runs."
+  }
+}
+
+# 비밀이 없는 수집기에는 env 파일이 붙지 않고, 하나라도 있으면 붙는지 확인한다.
+run "exporter_optional_fields" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    exporters = {
+      nginx = {
+        image = "nginx/nginx-prometheus-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        port  = 9113
+      }
+      other = {
+        image = "example/other@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        port  = 9999
+        env   = { PASSWORD = "REDIS_PASSWORD" }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_instance.this.user_data, "no-new-privileges nginx/nginx-prometheus-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111\n") &&
+      strcontains(aws_instance.this.user_data, "no-new-privileges --env-file /run/aiops-host/other-exporter.env example/other@") &&
+      !strcontains(aws_instance.this.user_data, "nginx-exporter.env") && !strcontains(aws_instance.this.user_data, "PartOf=") &&
+      !strcontains(aws_instance.this.user_data, "WantedBy=aiops-")
+    )
+    error_message = "An exporter must get an env file only when it asks for a secret, and no tie to a container of another name."
+  }
+}
+
+run "reject_exporter_secret_outside_secret_env" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    exporters = {
+      redis = {
+        image = "oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        port  = 9121
+        env   = { REDIS_PASSWORD = "REDIS_PASWORD" }
+      }
+    }
+  }
+
+  expect_failures = [var.exporters]
+}
+
+run "reject_exporter_image_tag" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    exporters = { redis = { image = "oliver006/redis_exporter:v1.99.0", port = 9121 } }
+  }
+
+  expect_failures = [var.exporters]
+}
+
+run "reject_exporter_multiline_args" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    exporters = {
+      redis = {
+        image = "oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        port  = 9121
+        args  = "--debug\nExecStartPost=/bin/true"
+      }
+    }
+  }
+
+  expect_failures = [var.exporters]
+}
+
+run "reject_exporter_variable_name" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    exporters = {
+      redis = {
+        image = "oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        port  = 9121
+        env   = { "A/;B" = "REDIS_PASSWORD" }
+      }
+    }
+  }
+
+  expect_failures = [var.exporters]
 }
 
 # plan에서 미정인 값 (인터페이스 ID · 사설 주소 · 비운 인자) 은 아래 volume_and_interface_wiring이 확인한다.
@@ -262,6 +498,7 @@ run "volume_and_interface_wiring" {
   variables {
     stable_address = true
     data_volume    = { size_gib = 30, availability_zone = "ap-northeast-2a", container_path = "/data/db" }
+    exporters      = { node = { image = "prom/node-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111", port = 9100 } }
   }
 
   override_resource {
@@ -304,6 +541,15 @@ run "volume_and_interface_wiring" {
       aws_instance.this.associate_public_ip_address
     )
     error_message = "A host with a stable address must use the separate interface and leave the subnet, security group and public address arguments to it."
+  }
+
+  assert {
+    condition = (
+      aws_instance.this.tags == tomap({ Name = "aiops-host-redis", MetricsRole = "redis", MetricsTargets = "node:9100" }) &&
+      aws_ebs_volume.data[0].tags == tomap({ Name = "aiops-host-redis-data" }) &&
+      aws_network_interface.this[0].tags == tomap({ Name = "aiops-host-redis" })
+    )
+    error_message = "Only the instance may be tagged as a metrics target, not its volume or interface."
   }
 
   assert {

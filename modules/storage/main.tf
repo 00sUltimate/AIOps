@@ -12,18 +12,21 @@ locals {
   exporter_catalog = {
     node = {
       roles   = ["postgres", "pgbouncer"]
+      port    = 9100
       options = "--pid host --volume /:/host:ro,rslave"
       image   = "prom/node-exporter"
       args    = " --path.rootfs=/host"
     }
     postgres = {
       roles   = ["postgres"]
+      port    = 9187
       options = "--env-file /run/aiops-storage/postgres-exporter.env --env DATA_SOURCE_URI=127.0.0.1:5432/postgres?sslmode=disable"
       image   = "quay.io/prometheuscommunity/postgres-exporter"
       args    = ""
     }
     pgbouncer = {
       roles   = ["pgbouncer"]
+      port    = 9127
       options = "--env-file /run/aiops-storage/pgbouncer-exporter.env --env PGBOUNCER_EXPORTER_CONNECTION_STRING=postgres://pgstats@127.0.0.1:6432/pgbouncer?sslmode=disable"
       image   = "quay.io/prometheuscommunity/pgbouncer-exporter"
       args    = ""
@@ -34,6 +37,13 @@ locals {
       for name, exporter in local.exporter_catalog :
       name => "${exporter.options} ${exporter.image}@${var.exporter_images[name]}${exporter.args}"
       if contains(exporter.roles, role) && lookup(var.exporter_images, name, null) != null
+    }
+  }
+  # 모니터링 호스트가 이 태그로 수집 대상을 찾는다. 형식은 modules/container_host 와 같다.
+  metrics_tags = {
+    for role, exporters in local.exporters : role => length(exporters) == 0 ? {} : {
+      MetricsRole    = role
+      MetricsTargets = join(" ", [for name in keys(exporters) : "${name}:${local.exporter_catalog[name].port}"])
     }
   }
   bootstrap = {
@@ -106,7 +116,7 @@ resource "aws_instance" "postgres" {
     volume_type = "gp3"
   }
 
-  tags = merge(var.tags, { Name = "${var.name}-postgres" })
+  tags = merge(var.tags, { Name = "${var.name}-postgres" }, local.metrics_tags["postgres"])
 
   depends_on = [aws_iam_role_policy.storage]
 
@@ -143,7 +153,7 @@ resource "aws_instance" "pgbouncer" {
     volume_type = "gp3"
   }
 
-  tags = merge(var.tags, { Name = "${var.name}-pgbouncer" })
+  tags = merge(var.tags, { Name = "${var.name}-pgbouncer" }, local.metrics_tags["pgbouncer"])
 
   depends_on = [aws_iam_role_policy.storage]
 

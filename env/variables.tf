@@ -181,6 +181,26 @@ variable "mongodb_boot_generation" {
   }
 }
 
+variable "host_exporter_images" {
+  type        = map(string)
+  description = "Public image digests of the Redis, Nginx and MongoDB host metric exporters keyed by node, redis, nginx and mongodb. A missing or null digest skips that exporter. Changing one replaces the hosts that run it."
+  default     = {}
+  nullable    = false
+
+  # object 타입은 모르는 키를 조용히 버리므로 map으로 받아 거부한다.
+  validation {
+    condition     = length(setsubtract(keys(var.host_exporter_images), ["node", "redis", "nginx", "mongodb"])) == 0
+    error_message = "host_exporter_images only accepts the keys node, redis, nginx and mongodb."
+  }
+
+  validation {
+    condition = alltrue([
+      for digest in values(var.host_exporter_images) : digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", digest))
+    ])
+    error_message = "Host exporter images must be SHA-256 digests such as sha256:<64 hex>."
+  }
+}
+
 variable "postgres_data_volume_size_gib" {
   type        = number
   description = "Size of the persistent PostgreSQL data volume in GiB"

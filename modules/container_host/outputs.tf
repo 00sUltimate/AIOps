@@ -11,7 +11,7 @@ output "data_volume_id" {
 }
 
 output "wiring" {
-  description = "Image, size, network placement, plain environment, secret key names, data volume and boot settings the host is planned with"
+  description = "Image, size, network placement, plain environment, secret key names, data volume, exporters and boot settings the host is planned with"
   value = {
     image_repository   = var.image.repository
     image_digest       = var.image.digest
@@ -27,5 +27,6 @@ output "wiring" {
     stop_timeout       = var.stop_timeout
     ready_command      = var.ready_command
     boot_generation    = var.boot_generation
+    exporters          = var.exporters
   }
 }
