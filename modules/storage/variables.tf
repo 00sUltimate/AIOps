@@ -44,6 +44,13 @@ variable "db_name" {
   nullable    = false
 }
 
+variable "boot_generation" {
+  type        = number
+  description = "Written into both hosts' user data. Raising it replaces both hosts and keeps the data volume."
+  default     = 0
+  nullable    = false
+}
+
 variable "data_subnet_id" {
   type        = string
   description = "Data private subnet for both database hosts in the primary AZ"

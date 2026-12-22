@@ -42,6 +42,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - 서울 리전 ECR의 `tripadvisor/postgres`, `tripadvisor/pgbouncer` 저장소에 DockerSource 이미지를 게시하고 그 다이제스트를 입력한다.
 - 배포 키: Storage EC2 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories`, `ecr:DescribeImages`(plan의 이미지 확인), 준비 게이트의 `ec2:GetConsoleOutput`. 역할 · 인라인 정책 · 인스턴스 프로필 관리는 기존 `aiops-*` 역할 권한 범위에 든다.
 - WAS 시크릿에 `DB_USERNAME`, `DB_PASSWORD`가 있어야 한다(아래 WAS 릴리스 표).
+- 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `storage_boot_generation`을 1 올려 다시 적용한다. 두 Storage EC2가 교체되고 데이터 볼륨은 유지된다. 같은 값으로 다시 적용하면 남아 있는 `FAIL` 줄 때문에 또 실패한다.
 - Storage EC2는 Data 서브넷에서 NAT 인스턴스를 거쳐 80 · 443으로만 나간다. 컨테이너를 시작할 때마다 시크릿을 읽으므로 NAT가 멈추면 새 EC2의 부팅과 재부팅 · 컨테이너 재시작이 실패한다. 이미 실행 중인 컨테이너에는 영향이 없다.
 
 ## 변경 계획과 적용
@@ -57,7 +58,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 같은 화면에서 destroy만 선택하면 `terraform plan -destroy`로 삭제 계획만 만들고 끝난다. 요약 제목에 `DESTROY`가 표시된다. destroy와 apply를 함께 선택하면 일반 적용과 같이 `aiops-apply` 승인 뒤 삭제 계획을 다시 만들고, 지문과 main 커밋이 일치할 때만 삭제한다. 삭제 뒤에는 배포 후 확인을 건너뛴다.
 
 - 삭제 방지(`prevent_destroy`)가 걸린 리소스(MongoDB 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
-- Storage의 PostgreSQL 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않는다.
+- Storage의 PostgreSQL 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않고, 다시 적용해도 복원하지 않으므로 DB는 빈 상태로 새로 초기화된다.
 - ECS 태스크 정의는 `skip_destroy = true`라 삭제 뒤에도 태스크 정의 리비전이 AWS에 남는다.
 - 삭제 계획도 data source를 읽으므로 검토된 릴리스 이미지, Storage 이미지, WAS 시크릿, 인증서처럼 조회 대상이 먼저 사라졌으면 삭제 계획이 실패할 수 있다.
 - bootstrap이 관리하는 상태 버킷과 잠금 테이블은 대상이 아니다.

@@ -8,6 +8,8 @@ RESERVED_USERS = {"postgres", "replicator", "pgmonitor", "pgstats"}
 
 
 def render(role, db_name, postgres_host, secret):
+    if not isinstance(secret, dict):
+        raise ValueError("The WAS secret must be a JSON object")
     user, password = secret.get("DB_USERNAME"), secret.get("DB_PASSWORD")
     if not (isinstance(user, str) and user and isinstance(password, str) and password):
         raise ValueError("DB_USERNAME and DB_PASSWORD must be non-empty strings in the WAS secret")

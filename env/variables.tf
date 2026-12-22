@@ -62,6 +62,18 @@ variable "storage_images" {
   default     = null
 }
 
+variable "storage_boot_generation" {
+  type        = number
+  description = "Raise to replace both storage hosts after a failed boot. The PostgreSQL data volume is kept."
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.storage_boot_generation >= 0 && floor(var.storage_boot_generation) == var.storage_boot_generation
+    error_message = "storage_boot_generation must be a non-negative integer."
+  }
+}
+
 variable "postgres_data_volume_size_gib" {
   type        = number
   description = "Size of the persistent PostgreSQL data volume in GiB"

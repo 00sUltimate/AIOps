@@ -104,10 +104,10 @@ run "private_data_hosts_from_images" {
       one(aws_ebs_volume.postgres_data).size == var.postgres_data_volume_size_gib &&
       length(aws_volume_attachment.postgres_data) == 1 &&
       one(aws_volume_attachment.postgres_data).stop_instance_before_detaching &&
-      length(terraform_data.ready) == 1 &&
+      toset(keys(terraform_data.ready)) == toset(["postgres", "pgbouncer"]) &&
       output.pgbouncer_endpoint.port == 6432 && output.postgres_endpoint.port == 5432
     )
-    error_message = "PostgreSQL must have a separate encrypted volume that snapshots on deletion, a readiness gate, and private endpoints on the Common ports."
+    error_message = "PostgreSQL must have a separate encrypted volume that snapshots on deletion, one readiness gate per host, and private endpoints on the Common ports."
   }
 }
 

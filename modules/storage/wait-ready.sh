@@ -4,13 +4,20 @@
 set -Eeuo pipefail
 
 deadline=$((SECONDS + 900))
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
 pending=$HOSTS
 while :; do
   waiting=""
   for host in $pending; do
     role=${host%%=*}
     id=${host#*=}
-    console=$(aws ec2 get-console-output --region "$REGION" --instance-id "$id" --latest --query Output --output text)
+    # 조회 실패 (throttling · 일시 네트워크 오류) 는 이번 회차만 건너뛰고 기한까지 계속 본다.
+    if ! console=$(aws ec2 get-console-output --region "$REGION" --instance-id "$id" --latest --query Output --output text 2>"$errors"); then
+      echo "Could not read the console of storage $role ($id), retrying: $(grep -m 1 . "$errors" || true)" >&2
+      waiting="$waiting $host"
+      continue
+    fi
     if failed=$(grep -m 1 -o "AIOPS-STORAGE $role FAIL [a-z]*" <<<"$console"); then
       echo "Storage $role ($id) failed in phase ${failed##* }. See /var/log/aiops-storage.log on the host." >&2
       exit 1

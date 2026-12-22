@@ -66,15 +66,15 @@ VPC의 기본 주소 범위는 `10.42.0.0/16`이다. 두 가용 영역(AZ)에 �
 | --- | --- | --- | --- |
 | Public | `10.42.0.0/24` | `10.42.1.0/24` | Internet Gateway |
 | App private | `10.42.16.0/24` | `10.42.17.0/24` | 첫 번째 public 서브넷의 EC2 NAT |
-| Data private | `10.42.32.0/24` | `10.42.33.0/24` | VPC 내부 경로만 사용 |
+| Data private | `10.42.32.0/24` | `10.42.33.0/24` | 첫 번째 public 서브넷의 EC2 NAT (app과 같은 NAT) |
 
 `env/terraform.tfvars`에서 `network_vpc_cidr`에 다른 IPv4 `/16`을 지정할 수 있다. 기본 설정은 배포 리전의 일반 AZ ID를 정렬해 앞의 두 개를 사용한다. 처음 배포할 때 정해진 AZ 조합을 유지하려면 `network_availability_zone_ids`에 해당 ID 두 개를 기록한다.
 
 선택한 두 AZ 중 첫 번째는 기본 배치 구역(`primary`)이다. NAT와 앞으로 배포할 기본 EC2는 이 구역에 둔다. 두 번째는 확장 구역(`scale_out`)이다. Public, app, data 서브넷과 라우팅을 미리 준비하고 초기 EC2는 배치하지 않는다. 이후 AI가 앱 용량을 늘릴 때 두 번째 AZ의 app private 서브넷을 대상으로 연결한다.
 
-EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 두 app 서브넷의 외부 연결이 영향을 받는다.
+EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 다른 포트는 전달하지 않는다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 app · data 서브넷의 외부 연결이 영향을 받는다. data 서브넷에서 실제로 나가는 호스트는 80 · 443 egress가 열린 Storage(PgBouncer · PostgreSQL) EC2뿐이다.
 
-배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 인터넷 기본 경로가 없는지 확인한다.
+배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 NAT 인스턴스로 가는 기본 경로가 있다.
 
 ## 공통 보안과 관리 접속
 
@@ -88,8 +88,9 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 | WAS → PostgreSQL (Flyway · Spring Batch 메타 직결) | `5432` |
 | PgBouncer → PostgreSQL | `5432` |
 | WAS → 외부 웹 | `80`, `443` |
+| PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
 
-`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 연결은 PgBouncer의 PostgreSQL 연결만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다. 데이터 서브넷은 VPC 내부 경로를 유지한다.
+`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
 `terraform -chdir=env output common`으로 보안 그룹 ID와 앱 EC2에 붙일 Instance Profile 이름을 확인할 수 있다. 이 프로필에 연결된 역할은 앱 EC2의 SSM Agent에 Systems Manager 관리 권한을 제공한다. 실제 Session Manager 접속에는 SSM Agent, AWS의 Systems Manager 엔드포인트까지 나가는 HTTPS 경로, 팀원의 세션 시작 권한이 필요하다. data private의 관리 접속은 데이터 계층을 구현할 때 정한다.
 
@@ -151,8 +152,12 @@ postgres_data_volume_size_gib = 20
 - **DB 계정**: 두 EC2가 부팅할 때마다 `was_secret_name` 시크릿(기본 `aiops/was`)의 `DB_USERNAME` · `DB_PASSWORD`를 읽어 앱 계정으로 쓴다. Terraform은 시크릿 ARN만 다루고 값은 user data · 상태 · 로그에 남지 않는다. 이미지가 요구하는 나머지 계정(`postgres` 관리자, `replicator`, `pgmonitor`, PgBouncer `pgstats`)의 비밀번호는 호스트에서 무작위로 만든다. `DB_USERNAME`이 이 네 이름과 같으면 부팅이 실패한다. DB 이름은 `was_db_name`이다.
 - **DB 비밀번호 변경 주의**: 앱 계정과 DB는 데이터 볼륨의 첫 초기화 때만 만들어진다. 그 뒤 시크릿의 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남고, PgBouncer는 다음 재시작부터 새 비밀번호로 접속해 인증이 깨진다. 비밀번호를 바꾸려면 PostgreSQL 계정도 같은 값으로 바꿔야 한다.
 - **데이터 볼륨**: PostgreSQL용 암호화 EBS는 EC2와 별개로 관리하고 같은 AZ의 PostgreSQL EC2에만 연결한다. 부팅 스크립트는 파일시스템이 없을 때만 만들고 `/srv/postgres/pgdata`를 PGDATA로 쓴다. 볼륨이 마운트되지 않으면 컨테이너를 시작하지 않는다. 볼륨을 삭제하거나 교체하면 AWS가 마지막 스냅샷을 남긴다(`final_snapshot`). 스냅샷은 자동으로 지워지지 않으므로 필요 없으면 직접 정리한다.
-- **준비 게이트**: 각 EC2는 단계별 실패와 완료를 시리얼 콘솔에 `AIOPS-STORAGE <역할> FAIL <단계>` · `READY` 줄로 남긴다. apply는 두 EC2가 `READY`를 남길 때까지 최대 15분 기다리고, 실패 줄이나 시간 초과면 단계 이름과 함께 실패한다. PostgreSQL은 앱 계정으로 자기 사설 IP에 `SELECT 1`이 되어야, PgBouncer는 6432를 수신해야 준비된 것으로 본다. WAS 작업 정의와 서비스는 이 게이트 뒤에 만들어진다. 부팅 로그는 EC2의 `/var/log/aiops-storage.log`에 있다.
-- **AMI**: 처음 만들 때의 최신 AL2023을 쓰고 이후 AMI 갱신은 무시한다(DB 호스트가 교체되지 않게). 이미지 다이제스트 · 시크릿 이름 · DB 이름이 바뀌면 user data가 바뀌어 EC2가 교체되고, PostgreSQL이 교체되면 PgBouncer도 새 주소로 교체된다. 데이터는 볼륨에 남는다.
+- **준비 게이트**: 각 EC2는 단계별 실패와 완료를 시리얼 콘솔에 `AIOPS-STORAGE <역할> FAIL <단계>` · `READY` 줄로 남긴다. apply는 호스트별 게이트로 각 EC2가 `READY`를 남길 때까지 최대 15분 기다리고(교체된 호스트만 다시 기다린다), 실패 줄이나 시간 초과면 단계 이름과 함께 실패한다. PostgreSQL은 앱 계정으로 자기 사설 IP에 `SELECT 1`이 되어야, PgBouncer는 6432를 수신해야 준비된 것으로 본다. WAS 작업 정의와 서비스는 이 게이트 뒤에 만들어진다. 부팅 로그는 EC2의 `/var/log/aiops-storage.log`에 있다.
+- **AMI와 교체**: 처음 만들 때의 최신 AL2023을 쓰고 이후 AMI 갱신은 무시한다(DB 호스트가 교체되지 않게). user data가 바뀌면 EC2가 교체되고 데이터는 볼륨에 남는다.
+  - 두 호스트가 함께 교체되는 변경: 부팅 템플릿(`modules/storage/bootstrap.sh.tftpl`) · `credentials.py` 수정, `region` · `was_secret_name` · `was_db_name` 변경, `storage_boot_generation` 증가, PostgreSQL 이미지 다이제스트 변경(PostgreSQL이 교체되면 PgBouncer도 새 주소를 받아 교체된다).
+  - PgBouncer만 교체되는 변경: PgBouncer 이미지 다이제스트 변경.
+- **부팅 실패 뒤 복구**: 부팅 스크립트는 인스턴스마다 한 번만 돈다. 일시 오류는 스크립트가 몇 번 다시 시도하지만, 그래도 `FAIL` 줄이 남으면 같은 인스턴스로는 다음 apply도 실패한다. 원인을 고친 뒤 `storage_boot_generation`을 1 올려 다시 적용하면 두 호스트가 새로 만들어지고 데이터 볼륨은 유지된다.
+- **삭제 뒤 다시 올리기**: destroy가 남긴 스냅샷은 다음 적용에서 복원하지 않는다. 다시 올리면 새 빈 볼륨으로 시작해 앱 계정과 DB를 처음부터 만든다. 데이터가 필요하면 스냅샷에서 직접 복원해야 한다.
 - **선행 조건**: 두 이미지의 ECR 게시, 배포 계정 정책에 새 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, 준비 게이트의 `ec2:GetConsoleOutput`. 자세한 것은 [배포 문서](docs/deployment.md#storage-선행-조건).
 
 배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 PgBouncer 주소를 `DB_URL`로, PostgreSQL 주소를 `DB_DIRECT_URL`로 자동으로 받는다. 고가용성 · 백업 일정 · 모니터링은 이 구성에 포함하지 않는다.

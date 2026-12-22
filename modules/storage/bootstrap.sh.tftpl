@@ -1,4 +1,5 @@
 #!/bin/bash
+# boot generation ${boot_generation}
 set -Eeuo pipefail
 umask 077
 exec >>/var/log/aiops-storage.log 2>&1
@@ -9,14 +10,25 @@ phase=network
 trap '[ $? -eq 0 ] || mark FAIL "$phase"' EXIT
 mark START
 
-# 대기 한도 합계 (네트워크 약 4분 + 볼륨 2분 + 준비 확인 약 6분, 최대 약 12분) 를 준비 게이트 15분 안에 둔다.
+# 대기 한도 합계를 준비 게이트 15분 안에 둔다: 네트워크 185초 + 재시도 3곳 x 15초 + 볼륨 120초 + 준비 확인 최대 315초 = 약 11분.
 # 같은 apply 에서 NAT가 막 만들어졌으면 포워딩이 켜질 때까지 기다린다. 응답 코드와 상관없이 연결만 확인한다.
 reachable() { curl -sS -o /dev/null --max-time 5 https://api.ecr.${region}.amazonaws.com/; }
-for _ in $(seq 1 24); do
+for _ in $(seq 1 18); do
   reachable && break
   sleep 5
 done
 reachable
+
+# 일시 오류를 흡수한다. 4번 시도하고 사이에 5초 쉰다.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return 0
+    echo "Attempt $attempt failed: $1" >&2
+    sleep 5
+  done
+  "$@"
+}
 
 phase=install
 dnf install -y --setopt=retries=8 docker
@@ -42,13 +54,14 @@ phase=image
 # ECR 토큰을 루트 디스크에 남기지 않는다.
 export DOCKER_CONFIG=/run/aiops-storage/docker
 install -d -m 0700 "$DOCKER_CONFIG"
-aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${registry}
-docker pull '${image}'
+ecr_login() { aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${registry}; }
+retry ecr_login
+retry docker pull '${image}'
 rm -rf "$DOCKER_CONFIG"
 unset DOCKER_CONFIG
 
 phase=secret
-/usr/local/sbin/aiops-storage-env
+retry /usr/local/sbin/aiops-storage-env
 
 %{ if role == "postgres" ~}
 phase=volume
@@ -139,7 +152,7 @@ systemctl enable --now aiops-pgbouncer.service
 phase=ready
 ready() { timeout 2 bash -c ': </dev/tcp/127.0.0.1/6432' 2>/dev/null; }
 %{ endif ~}
-for _ in $(seq 1 60); do
+for _ in $(seq 1 45); do
   ready && break
   sleep 5
 done

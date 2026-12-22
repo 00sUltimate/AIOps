@@ -9,11 +9,12 @@ locals {
     role => "${repository.repository_url}@${data.aws_ecr_image.storage[role].image_digest}"
   }
   bootstrap = {
-    region      = var.region
-    secret_arn  = one(data.aws_secretsmanager_secret.was[*].arn)
-    db_name     = var.db_name
-    registry    = local.enabled ? split("/", data.aws_ecr_repository.storage["postgres"].repository_url)[0] : null
-    credentials = file("${path.module}/credentials.py")
+    region          = var.region
+    secret_arn      = one(data.aws_secretsmanager_secret.was[*].arn)
+    db_name         = var.db_name
+    registry        = local.enabled ? split("/", data.aws_ecr_repository.storage["postgres"].repository_url)[0] : null
+    credentials     = file("${path.module}/credentials.py")
+    boot_generation = var.boot_generation
   }
 }
 
@@ -114,19 +115,24 @@ resource "aws_instance" "pgbouncer" {
   }
 }
 
-# 두 호스트가 콘솔에 READY를 남길 때까지 apply를 붙잡아 WAS가 준비된 DB에만 연결되게 한다.
+# 각 호스트가 콘솔에 READY를 남길 때까지 apply를 붙잡아 WAS가 준비된 DB에만 연결되게 한다.
+# 호스트별로 나눠 교체된 호스트의 새 인스턴스만 다시 기다린다.
 resource "terraform_data" "ready" {
-  count = local.enabled ? 1 : 0
+  for_each = local.enabled ? tomap({
+    postgres  = aws_instance.postgres[0].id
+    pgbouncer = aws_instance.pgbouncer[0].id
+  }) : {}
 
-  triggers_replace = [aws_instance.postgres[0].id, aws_instance.pgbouncer[0].id]
+  triggers_replace = each.value
 
   provisioner "local-exec" {
     command = "bash ${path.module}/wait-ready.sh"
     environment = {
       REGION = var.region
-      HOSTS  = "postgres=${aws_instance.postgres[0].id} pgbouncer=${aws_instance.pgbouncer[0].id}"
+      HOSTS  = "${each.key}=${each.value}"
     }
   }
 
+  # PostgreSQL은 볼륨이 붙은 뒤에야 준비될 수 있다.
   depends_on = [aws_volume_attachment.postgres_data]
 }

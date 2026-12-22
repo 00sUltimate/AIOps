@@ -51,3 +51,11 @@ run "reject_invalid_db_name" {
   }
   expect_failures = [var.was_db_name]
 }
+
+run "reject_fractional_storage_boot_generation" {
+  command = plan
+  variables {
+    storage_boot_generation = 1.5
+  }
+  expect_failures = [var.storage_boot_generation]
+}

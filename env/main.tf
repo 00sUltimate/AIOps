@@ -57,6 +57,7 @@ module "storage" {
   region                        = var.region
   was_secret_name               = var.was_secret_name
   db_name                       = var.was_db_name
+  boot_generation               = var.storage_boot_generation
   data_subnet_id                = module.network.storage_placement.data_subnet_id
   data_subnet_availability_zone = module.network.storage_placement.data_subnet_availability_zone
   postgres_security_group_id    = module.common.security_group_ids.postgres
