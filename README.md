@@ -92,7 +92,7 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | WAS → 외부 웹 | `80`, `443` |
 | PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
 
-`nginx_image_digest`를 지정하면 WAS에서 PgBouncer · PostgreSQL · Redis로 가는 세 규칙이 없어지고 `WAS → Nginx`와 `Nginx → PgBouncer · PostgreSQL · Redis`가 같은 포트(`6432` · `5432` · `6379`)로 생긴다. [Nginx 절](#nginx-데이터-계층의-유일한-입구) 참고.
+`nginx_image_digest`를 지정하면 `WAS → Nginx`와 `Nginx → PgBouncer · PostgreSQL · Redis`가 같은 포트(`6432` · `5432` · `6379`)로 추가된다. WAS에서 세 호스트로 직접 가는 규칙은 `nginx_exclusive = true`일 때 없어진다. [Nginx 절](#nginx-데이터-계층의-유일한-입구) 참고.
 
 `app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결과 위 Nginx의 세 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
@@ -186,7 +186,7 @@ redis_boot_generation = 0
 ```
 
 - **비밀번호**: Redis EC2는 `data_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
-- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹(Nginx를 켜면 Nginx 보안 그룹)에서 오는 6379만 받고, 부팅용 80 · 443 egress만 연다.
+- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 부팅용 80 · 443 egress만 연다.
 - **준비 확인**: 컨테이너 안에서 비밀번호로 인증한 `redis-cli ping`이 `PONG`을 돌려줘야 준비된 것으로 본다. WAS 작업 정의는 이 게이트 뒤에 만들어진다.
 - **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다. 교체되는 동안(옛 EC2 삭제 → 새 EC2 준비 → WAS 작업 정의 갱신) WAS는 사라진 주소를 가리켜 캐시 조회가 실패하고 DB로 조회한다.
 - **선행 조건**: `tripadvisor/redis` 이미지 게시, 두 시크릿의 `REDIS_PASSWORD`, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#redis-선행-조건).
@@ -195,10 +195,11 @@ redis_boot_generation = 0
 
 ## Nginx (데이터 계층의 유일한 입구)
 
-`nginx_image_digest`를 지정하면 같은 컨테이너 호스트 모듈로 Nginx 한 대를 Data private 서브넷에 올리고, WAS는 데이터 계층에 이 주소로만 접속한다. 부하 분산이 아니라 WAS 서브넷과 DB 서브넷을 나누는 입구이며, 업스트림은 포트마다 하나로 고정이다. 기본값 null이면 Nginx 리소스가 없고 WAS는 세 호스트에 직접 접속한다. Nginx 이미지는 세 업스트림이 모두 있어야 기동하므로 `storage_images`나 `redis_image_digest`가 null이면 plan이 실패한다.
+`nginx_image_digest`를 지정하면 같은 컨테이너 호스트 모듈로 Nginx 한 대를 Data private 서브넷에 올리고, WAS는 데이터 계층에 이 주소로만 접속한다. `postgres_ha` · `redis_ha` · `mongodb_ha`는 예외다. 이 모듈들을 켜면 앱 보안 그룹에서 오는 규칙을 각자 따로 만들어 Nginx를 거치지 않는다. Nginx는 부하 분산이 아니라 WAS 서브넷과 DB 서브넷을 나누는 입구이며, 업스트림은 포트마다 하나로 고정이다. 기본값 null이면 Nginx 리소스가 없고 WAS는 세 호스트에 직접 접속한다. Nginx 이미지는 세 업스트림이 모두 있어야 기동하므로 `storage_images`나 `redis_image_digest`가 null이면 plan이 실패한다.
 
 ```hcl
 nginx_image_digest    = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+nginx_exclusive       = false
 nginx_boot_generation = 0
 ```
 
@@ -208,10 +209,10 @@ nginx_boot_generation = 0
 | `5432` | PostgreSQL | `DB_DIRECT_URL` |
 | `6379` | Redis | `REDIS_HOST` · `REDIS_PORT` |
 
-- **보안 그룹**: Nginx는 WAS에서 오는 위 세 포트만 받는다. 이미지의 상태 포트 `8081`은 호스트에서 수신하지만 여는 규칙이 없어 밖에서 닿지 않는다. WAS에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙은 없어진다.
-- **준비 확인**: 세 포트를 수신하는지만 본다. DB가 잠깐 내려가 있어도 Nginx는 뜨지만, 업스트림 주소나 보안 그룹이 틀려도 `READY`가 된다. 그런 오류는 WAS 태스크가 안정되지 않는 것으로 드러난다.
+- **보안 그룹**: Nginx는 WAS에서 오는 위 세 포트만 받는다. 이미지의 상태 포트 `8081`은 호스트에서 수신하지만 여는 규칙이 없어 밖에서 닿지 않는다. WAS에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙은 `nginx_exclusive = true`로 따로 적용할 때 없어진다.
+- **준비 확인**: 세 포트를 수신하는지만 본다. DB가 잠깐 내려가 있어도 Nginx는 뜨지만, 업스트림 주소나 보안 그룹이 틀려도 `READY`가 된다. DB 경로의 오류는 WAS 태스크가 안정되지 않는 것으로 드러난다. Redis 경로의 오류는 드러나지 않는다. 앱이 Redis 실패를 무시하고 DB로 조회하므로 `/healthz`는 200이다. 그래서 전환 때 앱 로그로 따로 확인한다.
 - **단일 장애점과 교체**: Nginx가 멈추면 WAS는 DB와 Redis를 모두 잃는다. PgBouncer · PostgreSQL · Redis 중 하나만 교체돼도 업스트림 주소가 바뀌어 Nginx가, 이어서 WAS 태스크가 교체된다. 옛 Nginx를 먼저 지우므로 새 Nginx가 준비되고 WAS가 새 주소로 옮겨갈 때까지 중단된다. 즉 Nginx를 켠 뒤에는 Redis 교체도 캐시만의 문제가 아니라 DB 중단이 된다.
-- **전환**: 켜기 전에 이 버전을 `nginx_image_digest = null`로 한 번 적용해야 전환 중 옛 경로가 유지된다. 순서와 선행 조건은 [배포 문서](docs/deployment.md#nginx-전환).
+- **전환**: 다이제스트 지정과 `nginx_exclusive = true`를 두 번으로 나눠 적용한다. WAS 배포가 롤백되면 옛 태스크가 직접 주소를 쓰기 때문이다. 순서와 선행 조건은 [배포 문서](docs/deployment.md#nginx-전환).
 
 배포 후 `terraform -chdir=env output nginx`로 Nginx 사설 주소를 확인할 수 있다.
 

@@ -108,7 +108,7 @@ module "nginx" {
     POSTGRES_UPSTREAM  = "${module.storage.postgres_endpoint.host}:${module.storage.postgres_endpoint.port}"
     REDIS_UPSTREAM     = "${module.redis[0].private_ip}:6379"
   }
-  ready_command   = "[ \"$(ss -Hltn '( sport = :6432 or sport = :5432 or sport = :6379 )' | wc -l)\" -eq 3 ]"
+  ready_command   = "for port in 6432 5432 6379; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
   boot_generation = var.nginx_boot_generation
 }
 
@@ -127,10 +127,11 @@ module "observability" {
 module "common" {
   source = "../modules/common"
 
-  name          = var.name
-  tags          = var.tags
-  vpc_id        = module.network.vpc_id
-  app_port      = var.app_port
-  redis_enabled = var.redis_image_digest != null
-  nginx_enabled = var.nginx_image_digest != null
+  name            = var.name
+  tags            = var.tags
+  vpc_id          = module.network.vpc_id
+  app_port        = var.app_port
+  redis_enabled   = var.redis_image_digest != null
+  nginx_enabled   = var.nginx_image_digest != null
+  nginx_exclusive = var.nginx_exclusive
 }

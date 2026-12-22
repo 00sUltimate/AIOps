@@ -123,6 +123,51 @@ run "common_security_with_nginx" {
     nginx_enabled = true
   }
 
+  # WAS 배포가 롤백되면 옛 태스크가 직접 주소로 돌아오므로 직접 규칙이 남아 있어야 한다.
+  assert {
+    condition = (
+      {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.from_port}-${rule.to_port}"
+        } == {
+        alb_to_app             = "${output.security_group_ids.alb}->${output.security_group_ids.app}:8080-8080"
+        app_to_nginx_pgbouncer = "${output.security_group_ids.app}->${output.security_group_ids.nginx}:6432-6432"
+        app_to_nginx_postgres  = "${output.security_group_ids.app}->${output.security_group_ids.nginx}:5432-5432"
+        app_to_nginx_redis     = "${output.security_group_ids.app}->${output.security_group_ids.nginx}:6379-6379"
+        app_to_pgbouncer       = "${output.security_group_ids.app}->${output.security_group_ids.pgbouncer}:6432-6432"
+        app_to_postgres        = "${output.security_group_ids.app}->${output.security_group_ids.postgres}:5432-5432"
+        app_to_redis           = "${output.security_group_ids.app}->${output.security_group_ids.redis}:6379-6379"
+        nginx_to_pgbouncer     = "${output.security_group_ids.nginx}->${output.security_group_ids.pgbouncer}:6432-6432"
+        nginx_to_postgres      = "${output.security_group_ids.nginx}->${output.security_group_ids.postgres}:5432-5432"
+        nginx_to_redis         = "${output.security_group_ids.nginx}->${output.security_group_ids.redis}:6379-6379"
+        pgbouncer_to_postgres  = "${output.security_group_ids.pgbouncer}->${output.security_group_ids.postgres}:5432-5432"
+      } &&
+      {
+        for name, rule in aws_vpc_security_group_egress_rule.internal : name =>
+        "${rule.security_group_id}->${rule.referenced_security_group_id}:${rule.from_port}-${rule.to_port}"
+        } == {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.from_port}-${rule.to_port}"
+      } &&
+      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.nginx]) == toset(["nginx-80", "nginx-443"])
+    )
+    error_message = "Nginx alone must add its six connections and keep the three direct app connections."
+  }
+}
+
+run "common_security_with_exclusive_nginx" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name            = "aiops"
+    vpc_id          = "vpc-0123456789abcdef0"
+    redis_enabled   = true
+    nginx_enabled   = true
+    nginx_exclusive = true
+  }
+
   # 전체 맵을 비교해 앱에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙이 남으면 실패한다.
   assert {
     condition = (
@@ -148,6 +193,6 @@ run "common_security_with_nginx" {
       } &&
       toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.nginx]) == toset(["nginx-80", "nginx-443"])
     )
-    error_message = "With Nginx the app must reach the data tier only through Nginx, on both endpoints of every connection."
+    error_message = "With an exclusive Nginx the app must reach the data tier only through Nginx, on both endpoints of every connection."
   }
 }

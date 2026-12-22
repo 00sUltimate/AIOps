@@ -68,13 +68,14 @@ run "direct_paths_without_nginx" {
   assert {
     condition = (
       length(module.nginx) == 0 && output.nginx == null &&
-      toset(keys(output.common.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres", "redis"])
+      toset(keys(output.common.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres", "redis"]) &&
+      toset(module.common.internal_connections) == toset(["alb_to_app", "app_to_pgbouncer", "app_to_postgres", "app_to_redis", "pgbouncer_to_postgres"])
     )
-    error_message = "Without an Nginx digest no Nginx host or security group may be planned."
+    error_message = "Without an Nginx digest no Nginx host, security group or rule may be planned."
   }
 }
 
-run "was_reaches_data_only_through_nginx" {
+run "was_moves_to_nginx_and_keeps_direct_rules" {
   command = plan
 
   variables {
@@ -99,10 +100,40 @@ run "was_reaches_data_only_through_nginx" {
     error_message = "With Nginx, DB_URL, DB_DIRECT_URL and REDIS_HOST must all use the Nginx address on unchanged ports."
   }
 
-  # 이 보안 그룹이 있으면 앱의 직접 규칙이 빠진다는 것은 modules/common 테스트가 확인한다.
+  # 규칙의 양 끝과 포트는 modules/common 테스트가 확인한다.
   assert {
-    condition     = contains(keys(output.common.security_group_ids), "nginx") && output.nginx == "10.42.32.40"
-    error_message = "An Nginx digest must also switch the shared security groups to the Nginx path."
+    condition = (
+      output.nginx == "10.42.32.40" && contains(keys(output.common.security_group_ids), "nginx") &&
+      toset(module.common.internal_connections) == toset([
+        "alb_to_app", "app_to_pgbouncer", "app_to_postgres", "app_to_redis", "pgbouncer_to_postgres",
+        "app_to_nginx_pgbouncer", "app_to_nginx_postgres", "app_to_nginx_redis",
+        "nginx_to_pgbouncer", "nginx_to_postgres", "nginx_to_redis",
+      ])
+    )
+    error_message = "An Nginx digest alone must open the Nginx path and keep the direct app rules for an ECS rollback."
+  }
+}
+
+run "exclusive_nginx_removes_direct_rules" {
+  command = plan
+
+  variables {
+    nginx_image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    nginx_exclusive    = true
+  }
+
+  override_module {
+    target  = module.nginx
+    outputs = { private_ip = "10.42.32.40" }
+  }
+
+  assert {
+    condition = toset(module.common.internal_connections) == toset([
+      "alb_to_app", "pgbouncer_to_postgres",
+      "app_to_nginx_pgbouncer", "app_to_nginx_postgres", "app_to_nginx_redis",
+      "nginx_to_pgbouncer", "nginx_to_postgres", "nginx_to_redis",
+    ])
+    error_message = "nginx_exclusive must reach the shared security groups and leave the app only the Nginx path."
   }
 }
 
@@ -110,7 +141,8 @@ run "nginx_host_wiring" {
   command = plan
 
   variables {
-    nginx_image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    nginx_image_digest    = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    nginx_boot_generation = 2
   }
 
   override_module {
@@ -154,9 +186,11 @@ run "nginx_host_wiring" {
         PGBOUNCER_UPSTREAM = "10.42.32.10:6432"
         POSTGRES_UPSTREAM  = "10.42.32.20:5432"
         REDIS_UPSTREAM     = "10.42.32.30:6379"
-      })
+      }) &&
+      module.nginx[0].wiring.boot_generation == 2 &&
+      module.nginx[0].wiring.ready_command == "for port in 6432 5432 6379; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
     )
-    error_message = "The Nginx host must run its own image in the data subnet with its own security group and the three data hosts as upstreams."
+    error_message = "The Nginx host must run its own image in the data subnet with its own security group and boot generation, the three data hosts as upstreams and a check of all three ports."
   }
 }
 
@@ -180,6 +214,16 @@ run "reject_nginx_without_storage" {
   }
 
   expect_failures = [var.nginx_image_digest]
+}
+
+run "reject_exclusive_without_nginx" {
+  command = plan
+
+  variables {
+    nginx_exclusive = true
+  }
+
+  expect_failures = [var.nginx_exclusive]
 }
 
 run "reject_nginx_image_tag" {

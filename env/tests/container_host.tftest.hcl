@@ -20,10 +20,11 @@ variables {
     repository = "tripadvisor/redis"
     digest     = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
   }
-  environment   = { REDIS_MAXMEMORY = "256mb" }
-  secret_name   = "aiops/data"
-  secret_env    = { REDIS_PASSWORD = "REDIS_PASSWORD" }
-  ready_command = "true"
+  environment     = { REDIS_MAXMEMORY = "256mb" }
+  secret_name     = "aiops/data"
+  secret_env      = { REDIS_PASSWORD = "REDIS_PASSWORD" }
+  ready_command   = "true"
+  boot_generation = 3
 }
 
 run "private_host_from_image" {
@@ -52,9 +53,11 @@ run "private_host_from_image" {
       !strcontains(aws_instance.this.user_data, "\r") &&
       strcontains(aws_instance.this.user_data, "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/redis@${var.image.digest}") &&
       strcontains(aws_instance.this.user_data, "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef") &&
-      strcontains(aws_instance.this.user_data, "AIOPS-STORAGE redis ")
+      strcontains(aws_instance.this.user_data, "AIOPS-STORAGE redis ") &&
+      strcontains(aws_instance.this.user_data, "# boot generation 3\n") &&
+      strcontains(aws_instance.this.user_data, "ready() { true; }")
     )
-    error_message = "The user data must pull the image by digest, read the secret by ARN and print the readiness line the gate waits for."
+    error_message = "The user data must carry the boot generation and ready command, pull the image by digest, read the secret by ARN and print the readiness line the gate waits for."
   }
 
   assert {

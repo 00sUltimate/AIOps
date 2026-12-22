@@ -72,11 +72,11 @@ locals {
       port        = 6379
     }
   }
-  # Nginx를 켜면 앱에서 나가는 내부 연결은 Nginx로 가는 것만 남긴다.
+  # nginx_exclusive면 앱에서 나가는 내부 연결은 Nginx로 가는 것만 남긴다.
   internal_connections = {
     for name, connection in local.all_connections : name => connection
     if alltrue([for workload in [connection.source, connection.destination] : contains(keys(local.security_groups), workload)]) &&
-    !(var.nginx_enabled && connection.source == "app" && connection.destination != "nginx")
+    !(var.nginx_exclusive && connection.source == "app" && connection.destination != "nginx")
   }
 }
 
@@ -108,11 +108,6 @@ resource "aws_vpc_security_group_ingress_rule" "internal" {
   ip_protocol                  = "tcp"
   from_port                    = each.value.port
   to_port                      = each.value.port
-
-  lifecycle {
-    # 경로를 바꿀 때 옛 규칙을 WAS가 새 주소로 옮겨간 뒤에 지운다.
-    create_before_destroy = true
-  }
 }
 
 resource "aws_vpc_security_group_egress_rule" "internal" {
@@ -123,11 +118,6 @@ resource "aws_vpc_security_group_egress_rule" "internal" {
   ip_protocol                  = "tcp"
   from_port                    = each.value.port
   to_port                      = each.value.port
-
-  lifecycle {
-    # 경로를 바꿀 때 옛 규칙을 WAS가 새 주소로 옮겨간 뒤에 지운다.
-    create_before_destroy = true
-  }
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_web" {

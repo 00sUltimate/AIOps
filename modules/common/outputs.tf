@@ -22,3 +22,8 @@ output "app_instance_role_name" {
   description = "IAM role used by the app EC2 instance profile"
   value       = aws_iam_role.app_ssm.name
 }
+
+output "internal_connections" {
+  description = "Names of the allowed connections between workloads"
+  value       = keys(aws_vpc_security_group_ingress_rule.internal)
+}

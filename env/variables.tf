@@ -127,6 +127,18 @@ variable "nginx_image_digest" {
   }
 }
 
+variable "nginx_exclusive" {
+  type        = bool
+  description = "Remove the direct WAS rules to PgBouncer, PostgreSQL and Redis. Set it only after the WAS is stable through Nginx, because an ECS rollback returns to the direct addresses."
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.nginx_exclusive || var.nginx_image_digest != null
+    error_message = "nginx_exclusive needs nginx_image_digest. To remove Nginx, apply nginx_exclusive = false first."
+  }
+}
+
 variable "nginx_boot_generation" {
   type        = number
   description = "Raise to replace the Nginx host after a failed boot. The WAS loses the data tier until it moves to the new address."

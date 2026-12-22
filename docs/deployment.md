@@ -65,18 +65,21 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - 서울 리전 ECR의 `tripadvisor/nginx` 저장소에 DockerSource 이미지를 게시한다. 시크릿은 필요 없다.
 - 배포 키: `tripadvisor/nginx`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`. Nginx EC2 역할(`aiops-host-nginx`)의 `iam:PassRole`은 Redis 때 추가한 `aiops-host-*` 범위에 든다.
 
-적용은 두 번으로 나눈다.
+직접 규칙 제거는 별도 적용으로 나눈다. 새 태스크가 Nginx 경로에서 실패하면 ECS가 직접 주소를 쓰는 옛 작업 정의로 롤백하는데, Terraform은 롤백된 서비스도 안정된 것으로 볼 수 있어 같은 적용에서 규칙을 지우면 돌아온 태스크가 DB를 잃는다.
 
-1. 이 버전을 `nginx_image_digest` 없이 한 번 적용한다. 변경이 없는 계획이어도 apply까지 실행한다. "옛 규칙을 나중에 지운다"는 설정(`create_before_destroy`)은 상태에 기록된 뒤의 삭제에만 적용되기 때문이다.
-2. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.common`의 `app_to_pgbouncer` · `app_to_postgres` · `app_to_redis` 삭제와 `module.nginx[0]` 생성, WAS 작업 정의 교체를 확인한다. PgBouncer · PostgreSQL · Redis EC2의 교체가 있으면 승인하지 않는다.
+1. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.nginx[0]`과 `app_to_nginx_*` · `nginx_to_*` 규칙 생성, WAS 작업 정의 교체를 확인한다. 직접 규칙 삭제나 PgBouncer · PostgreSQL · Redis EC2 교체가 있으면 승인하지 않는다. 이 단계에서 WAS가 롤백되어도 직접 경로가 살아 있어 중단되지 않는다.
+2. WAS가 Nginx 경로로 안정됐는지 확인한다.
+   - DB: ECS 서비스가 새 작업 정의 리비전으로 실행 중이고 `/healthz`가 200이어야 한다. 배포 워크플로의 배포 후 확인이 둘 다 검사하며, 롤백됐으면 리비전 불일치로 실패한다.
+   - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 CloudWatch Logs `/ecs/<name>-was`의 새 태스크 스트림에 `failed, falling back to source` 경고가 없어야 한다.
+3. `nginx_exclusive = true`를 넣고 적용한다. 계획은 `module.common`의 `app_to_pgbouncer` · `app_to_postgres` · `app_to_redis` 규칙 삭제(ingress · egress 합쳐 6개)뿐이어야 한다.
 
-2번은 `Nginx 보안 그룹 · 규칙 생성 → Nginx EC2 준비 → WAS 작업 정의 · 서비스 갱신 → 옛 직접 규칙 삭제` 순서로 진행된다. 기존 태스크는 새 태스크가 안정될 때까지 직접 경로를 쓴다. 1번을 건너뛰면 직접 규칙이 맨 먼저 삭제되어, Nginx가 뜨고 WAS가 교체될 때까지 기존 태스크가 새 DB · Redis 연결을 맺지 못한다.
+되돌리기는 역순이다. 먼저 `nginx_exclusive = false`를 적용해 직접 규칙을 되살리고, 다음에 `nginx_image_digest = null`을 적용한다. `nginx_exclusive = true`인 채로 다이제스트를 null로 바꾸면 plan이 실패하므로 순서를 건너뛸 수 없다.
 
 | 이후의 변경 | 중단 구간 |
 | --- | --- |
 | Nginx 다이제스트 변경, `nginx_boot_generation` 증가, 컨테이너 호스트 부팅 템플릿 수정 | 옛 Nginx 삭제부터 새 Nginx 준비와 WAS 서비스 갱신까지 DB · Redis 전부 |
 | PgBouncer · PostgreSQL · Redis 교체 | 그 호스트의 교체 시간에 위 구간이 이어진다 |
-| 되돌리기 (`nginx_image_digest = null`) | Nginx가 먼저 삭제되므로 직접 규칙이 생기고 WAS 서비스가 갱신될 때까지 |
+| 되돌리기의 두 번째 적용 (`nginx_image_digest = null`) | Nginx가 먼저 삭제되므로 WAS 서비스가 직접 주소로 갱신될 때까지 |
 
 Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `nginx_boot_generation`을 1 올려 다시 적용한다. 처음 켤 때 실패했다면 WAS는 아직 직접 경로를 쓰고 있어 중단되지 않는다.
 
