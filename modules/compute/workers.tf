@@ -81,7 +81,7 @@ locals {
     }
     scale-out = {
       subnet_id = var.scale_out_app_subnet_id
-      initial   = 0
+      initial   = 1
       maximum   = 2
     }
   }

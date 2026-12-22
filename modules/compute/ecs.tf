@@ -51,9 +51,17 @@ resource "aws_ecs_service" "app" {
   cluster                           = aws_ecs_cluster.app[0].arn
   task_definition                   = aws_ecs_task_definition.app[0].arn
   launch_type                       = "EC2"
-  desired_count                     = 1
+  desired_count                     = 2
   health_check_grace_period_seconds = local.reviewed_was ? 180 : 60
   wait_for_steady_state             = true
+
+  # 한쪽 호스트가 늦게 등록되거나 교체되면 spread 만으로는 두 태스크가 한 AZ 에 남는다.
+  availability_zone_rebalancing = "ENABLED"
+
+  ordered_placement_strategy {
+    type  = "spread"
+    field = "attribute:ecs.availability-zone"
+  }
 
   network_configuration {
     subnets          = [var.primary_app_subnet_id, var.scale_out_app_subnet_id]
@@ -73,6 +81,11 @@ resource "aws_ecs_service" "app" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    # 생성 뒤의 태스크 수는 코어가 조정한다.
+    ignore_changes = [desired_count]
+  }
 
   depends_on = [
     aws_lb_listener.http, aws_lb_listener_rule.health, aws_lb_listener.https,

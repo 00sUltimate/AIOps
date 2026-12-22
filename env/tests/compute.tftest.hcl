@@ -120,14 +120,30 @@ run "deploy_was_from_ecr" {
     condition = (
       aws_autoscaling_group.ecs["primary"].desired_capacity == 1 &&
       aws_autoscaling_group.ecs["primary"].vpc_zone_identifier == toset([var.primary_app_subnet_id]) &&
-      aws_autoscaling_group.ecs["scale-out"].min_size == 0 &&
-      aws_autoscaling_group.ecs["scale-out"].desired_capacity == 0 &&
+      aws_autoscaling_group.ecs["scale-out"].min_size == 1 &&
+      aws_autoscaling_group.ecs["scale-out"].desired_capacity == 1 &&
       aws_autoscaling_group.ecs["scale-out"].vpc_zone_identifier == toset([var.scale_out_app_subnet_id]) &&
       !one(aws_launch_template.ecs_host[0].network_interfaces).associate_public_ip_address &&
       one(aws_launch_template.ecs_host[0].iam_instance_profile).name == var.app_instance_profile_name &&
       aws_iam_role_policy_attachment.ecs_host[0].role == var.app_instance_role_name
     )
-    error_message = "ECS workers must stay private, reuse the app instance profile, and launch only one initial EC2 in the primary AZ."
+    error_message = "ECS workers must stay private, reuse the app instance profile, and launch one EC2 in each app subnet."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.app[0].desired_count == 2 &&
+      aws_ecs_service.app[0].availability_zone_rebalancing == "ENABLED" &&
+      one(aws_ecs_service.app[0].ordered_placement_strategy).type == "spread" &&
+      one(aws_ecs_service.app[0].ordered_placement_strategy).field == "attribute:ecs.availability-zone"
+    )
+    error_message = "The service must start two tasks and keep them spread across the two AZs."
+  }
+
+  # terraform test 는 상태의 desired_count 만 밖에서 바꿀 수 없어 (설정값이라 override 불가) 소스로 단언한다.
+  assert {
+    condition     = length(aws_ecs_service.app) == 1 && can(regex("\\n\\s*ignore_changes\\s*=\\s*\\[desired_count\\]", file("../modules/compute/ecs.tf")))
+    error_message = "Terraform must not revert the task count adjusted outside Terraform."
   }
 
   assert {

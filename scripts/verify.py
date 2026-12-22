@@ -4,8 +4,9 @@ import re
 import subprocess
 import time
 
-# Terraform's stability wait can end before ECS marks the rollout COMPLETED, so poll for up to ~2 minutes.
-SERVICE_ATTEMPTS = 24
+# Terraform's stability wait can end before ECS marks the rollout COMPLETED, and AZ rebalancing or an outside
+# task count change may then start one more task, so poll for up to ~5 minutes.
+SERVICE_ATTEMPTS = 60
 
 
 def _found(response):
