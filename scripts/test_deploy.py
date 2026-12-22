@@ -1,5 +1,9 @@
+import contextlib
+import hashlib
+import io
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +20,99 @@ class ReviewTests(unittest.TestCase):
                         deploy.fingerprint({"resource_changes": []}, ["bucket=a"]), ""]:
             with self.assertRaises(SystemExit):
                 deploy.require_match(reviewed, changed, "main-1", "main-1")
+
+    base = {
+        "timestamp": "t1",
+        "relevant_attributes": [{"resource": "a", "attribute": ["x"]}, {"resource": "b", "attribute": ["y"]}],
+        "resource_changes": [{"address": "a", "change": {"actions": ["no-op"]}}],
+        "output_changes": {"compute": {"actions": ["no-op"]}},
+        "variables": {"region": {"value": "ap-northeast-2"}, "aws_account_id": {"value": "123456789012"}},
+        "prior_state": {"values": {"root_module": {}}},
+    }
+
+    def test_attribute_order_is_ignored(self):
+        reordered = dict(self.base, relevant_attributes=self.base["relevant_attributes"][::-1])
+        self.assertEqual(deploy.fingerprint(self.base, ["b"]), deploy.fingerprint(reordered, ["b"]))
+        self.assertEqual(deploy.sections(self.base, "k"), deploy.sections(reordered, "k"))
+
+    def test_every_section_counts(self):
+        reviewed = deploy.fingerprint(self.base, ["b"])
+        self.assertEqual(reviewed, deploy.fingerprint(dict(self.base, timestamp="t2"), ["b"]))
+        changes = {
+            "resource_changes": [{"address": "a", "change": {"actions": ["update"]}}],
+            "output_changes": {"compute": {"actions": ["update"]}},
+            "variables": {"region": {"value": "us-east-1"}, "aws_account_id": {"value": "123456789012"}},
+            "prior_state": {"values": {"root_module": {"resources": []}}},
+            "relevant_attributes": [{"resource": "a", "attribute": ["x"]}],
+        }
+        for key, value in changes.items():
+            with self.subTest(key):
+                changed = dict(self.base, **{key: value})
+                self.assertNotEqual(reviewed, deploy.fingerprint(changed, ["b"]))
+                before, after = deploy.sections(self.base, "k"), deploy.sections(changed, "k")
+                self.assertEqual({k for k in before if before[k] != after[k]}, {key})
+
+    def test_input_is_not_modified(self):
+        plan = json.loads(json.dumps(dict(self.base, relevant_attributes=self.base["relevant_attributes"][::-1])))
+        snapshot = json.dumps(plan)
+        deploy.fingerprint(plan, ["b"])
+        deploy.sections(plan, "k")
+        self.assertEqual(json.dumps(plan), snapshot)
+
+    def test_unexpected_attribute_shapes(self):
+        for odd in [None, "text", {"k": 1}, [1, "a", None, {"r": 2}, ["n"]]]:
+            with self.subTest(odd):
+                plan = dict(self.base, relevant_attributes=odd)
+                self.assertNotEqual(deploy.fingerprint(plan, ["b"]), deploy.fingerprint(self.base, ["b"]))
+                self.assertIn("relevant_attributes", deploy.sections(plan, "k"))
+
+    def test_section_hashes_are_keyed(self):
+        self.assertEqual(deploy.sections(self.base, "k"), deploy.sections(self.base, "k"))
+        self.assertNotEqual(deploy.sections(self.base, "k")["variables"], deploy.sections(self.base, "other")["variables"])
+
+    tfvars = json.dumps({"aws_account_id": "123456789012", "region": "ap-northeast-2",
+                         "existing_ecr_repository_name": "tripadvisor/was-api", "app_health_path": "/healthz"})
+
+    def run_main(self, mode, reviewed):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "PROJECT_ACCOUNT": "123456789012", "TFVARS_JSON": self.tfvars,
+               "STATE_BUCKET": "s", "LOCK_TABLE": "l", "GITHUB_SHA": "main-1", "REVIEWED_DIGEST": reviewed,
+               "GITHUB_STEP_SUMMARY": f"{directory.name}/summary", "GITHUB_OUTPUT": f"{directory.name}/output"}
+        protection = json.dumps({"protection_rules": [{"type": "required_reviewers", "reviewers": [{"id": 5}]}]})
+        calls = []
+
+        def terraform(*args, capture=False):
+            calls.append(args[0])
+            return json.dumps(self.base) if args[0] == "show" else ""
+
+        def gh(command, text):
+            return protection if command[-1].endswith("aiops-apply") else "main-1\n"
+
+        out = io.StringIO()
+        with patch.dict("os.environ", env), patch.object(deploy, "terraform", terraform), \
+                patch.object(deploy.subprocess, "check_output", gh), contextlib.redirect_stdout(out):
+            try:
+                deploy.main(mode)
+            except SystemExit as error:
+                return out.getvalue(), calls, error
+        return out.getvalue(), calls, None
+
+    def test_sections_logged_in_both_modes(self):
+        line = "Plan sections: " + ", ".join(f"{k}={v}" for k, v in deploy.sections(self.base, self.tfvars).items())
+        unkeyed = hashlib.sha256(json.dumps(self.base["variables"], sort_keys=True).encode()).hexdigest()[:12]
+        output, _, error = self.run_main("plan", "")
+        self.assertIsNone(error)
+        self.assertIn(line, output)
+        # public 로그라 변수 값 원문도, 키 없이 대입 확인할 수 있는 해시도 남으면 안 된다.
+        self.assertNotIn("123456789012", output)
+        self.assertNotIn(unkeyed, output)
+        # 불일치로 멈추더라도 구획 줄이 먼저 남아야 두 작업 로그를 비교할 수 있다.
+        output, calls, error = self.run_main("apply", "stale")
+        self.assertEqual(str(error), "Plan changed. Start a new review.")
+        self.assertIn(line, output)
+        self.assertNotIn("apply", calls)
 
     def test_rejects_stale_ref(self):
         with self.assertRaises(SystemExit):

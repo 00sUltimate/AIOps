@@ -40,7 +40,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 1. 상태 버킷과 잠금 테이블, 위 정적 키 secret을 먼저 준비한다. GitHub Actions 저장소 Variables에 `PROJECT_ACCOUNT`(12자리 문자열), `STATE_BUCKET`, `LOCK_TABLE`을 지정한다. Secret `TFVARS_JSON`에 검토한 환경 입력을 JSON 객체로 저장한다. 예제의 모든 환경 설정을 반영하고 `aws_account_id`, `region`은 반드시 명시한다. 운영 중인 설정을 일부 생략하면 기본값으로 되돌아갈 수 있다. 애플리케이션 비밀번호는 여기에 넣지 않는다.
 2. main에 병합한 뒤 **Actions → Reviewed infrastructure → Run workflow**에서 main을 선택한다. 기본값은 plan 전용이다. 상태 버킷, 테이블과 AWS 인증 정보는 자동으로 생성되지 않는다.
 3. 적용 시에는 같은 화면에서 apply를 선택한다. plan 단계가 생성한 요약과 해당 커밋의 코드, 변수 변경을 다른 팀원이 검토한다. 요약은 리소스 주소와 작업 목록만 표시한다. 생성·삭제 이유를 판단하기 어렵다면 승인하지 말고 신뢰할 수 있는 로컬 환경에서 동일한 구성으로 상세 계획을 확인한다.
-4. GitHub의 `aiops-apply` 환경 승인 후 다시 계획한다. 시각 필드를 제외한 JSON 계획과 백엔드 설정의 SHA-256, main 커밋을 대조한다. 일치하는 경우에만 방금 만든 계획 파일을 적용한다. 차이가 있거나 승인 규칙이 누락되면 중단한다. 자동으로 재승인하지 않는다.
+4. GitHub의 `aiops-apply` 환경 승인 후 다시 계획한다. 시각 필드를 제외한 JSON 계획과 백엔드 설정의 SHA-256, main 커밋을 대조한다. 순서에 의미가 없는 `relevant_attributes`는 정렬해서 계산한다. 두 작업 로그의 `Plan sections:` 줄에서 어느 구획의 해시가 달라졌는지 비교할 수 있다. 구획 해시는 실행 입력(`TFVARS_JSON`)을 키로 건 값이라 같은 입력을 받은 두 작업끼리만 비교할 수 있다. 일치하는 경우에만 방금 만든 계획 파일을 적용한다. 차이가 있거나 승인 규칙이 누락되면 중단한다. 자동으로 재승인하지 않는다.
 5. 실행 중인 작업은 취소하지 않고 직렬 처리한다. 실패 시 원격 상태와 실제 변경 사항을 먼저 확인하고 새 계획을 만든다. 이전 상태 파일을 덮어쓰지 않는다.
 
 로컬에서 `python -B -m unittest discover -s scripts`로 AWS 연결 없이 배포 전 검사 로직을 실행한다.
