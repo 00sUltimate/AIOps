@@ -174,8 +174,8 @@ $digest = aws ecr describe-images --region ap-northeast-2 --repository-name trip
 if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mismatch" }
 ```
 
-3. `env/was-release.auto.tfvars.json`은 로컬 Terraform도 자동으로 읽는다. 새 버전은 `was_release`를 `{"tag":"<전체 커밋 SHA>","digest":"sha256:<64자리 해시>"}`로 바꿔 PR을 올린다. 최초 배포와 HTTPS 전환은 수동 계획과 팀원 승인으로 진행한다.
-4. main 병합만으로는 배포가 시작되지 않는다. 릴리스 파일을 바꾸는 PR을 병합한 뒤 **Reviewed infrastructure** 워크플로를 `apply`로 수동 실행하고 `aiops-apply`에서 승인한다.
+3. `env/was-release.auto.tfvars.json`은 로컬 Terraform도 자동으로 읽는다. 새 버전은 `was_release`를 `{"tag":"<전체 커밋 SHA>","digest":"sha256:<64자리 해시>"}`로 바꿔 PR을 올린다.
+4. main 병합만으로는 배포가 시작되지 않는다. 최초 배포와 HTTPS 전환, 새 버전 릴리스 모두 PR을 병합한 뒤 **Reviewed infrastructure** 워크플로를 `apply`로 수동 실행하고 `aiops-apply`에서 승인한다. 새 버전 릴리스의 계획에 ECS 태스크 정의 교체와 서비스 업데이트 외의 변경이 있으면 승인하지 않고, 그 변경을 따로 검토한다.
 5. 이전 태스크 정의는 복구를 위해 남긴다. 롤백 보존 기간을 정한 후 미사용 리비전과 이미지 정리는 별도로 진행한다. 이전에 사용한 태그를 덮어쓰지 않는다.
 
 
