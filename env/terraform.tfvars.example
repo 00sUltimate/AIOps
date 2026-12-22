@@ -23,7 +23,15 @@ was_secret_name = "aiops/was"
 #   postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #   pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 # }
-storage_images                = null
+storage_images = null
+# 지표 수집기 이미지 다이제스트 (공개 레지스트리). 빠지거나 null인 수집기는 띄우지 않는다.
+# 순서대로 prom/node-exporter:v1.13.1, quay.io/prometheuscommunity의 postgres-exporter:v0.21.1, pgbouncer-exporter:v0.12.1.
+# storage_exporter_images = {
+#   node      = "sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe"
+#   postgres  = "sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615"
+#   pgbouncer = "sha256:30f31b6c2efdad3647f8182cc7c1a3a19e42bae5d17387694989f969371c230d"
+# }
+storage_exporter_images       = {}
 postgres_data_volume_size_gib = 20
 # 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. 두 호스트가 교체되고 데이터 볼륨은 유지된다.
 storage_boot_generation = 0
@@ -33,7 +41,8 @@ was_db_name = "tripadvisor"
 # ECR의 tripadvisor/redis에 게시된 이미지 다이제스트. null이면 Redis EC2 · 보안 그룹 · WAS의 Redis 설정을 만들지 않는다. README의 Redis 절 참고.
 # redis_image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 redis_image_digest = null
-redis_secret_name  = "aiops/data"
+# 데이터 계층 시크릿. storage_images를 지정하면 Storage도 여기서 PG_REPLICATION_PASSWORD · PG_MONITOR_PASSWORD를 읽는다.
+data_secret_name = "aiops/data"
 # 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Redis EC2만 교체된다.
 redis_boot_generation = 0
 

@@ -8,9 +8,38 @@ locals {
     for role, repository in data.aws_ecr_repository.storage :
     role => "${repository.repository_url}@${data.aws_ecr_image.storage[role].image_digest}"
   }
+  # DockerSource의 exporters · node-exporter compose 조각과 같은 이미지 · 옵션을 쓴다.
+  exporter_catalog = {
+    node = {
+      roles   = ["postgres", "pgbouncer"]
+      options = "--pid host --volume /:/host:ro,rslave"
+      image   = "prom/node-exporter"
+      args    = " --path.rootfs=/host"
+    }
+    postgres = {
+      roles   = ["postgres"]
+      options = "--env-file /run/aiops-storage/postgres-exporter.env --env DATA_SOURCE_URI=127.0.0.1:5432/postgres?sslmode=disable"
+      image   = "quay.io/prometheuscommunity/postgres-exporter"
+      args    = ""
+    }
+    pgbouncer = {
+      roles   = ["pgbouncer"]
+      options = "--env-file /run/aiops-storage/pgbouncer-exporter.env --env PGBOUNCER_EXPORTER_CONNECTION_STRING=postgres://pgstats@127.0.0.1:6432/pgbouncer?sslmode=disable"
+      image   = "quay.io/prometheuscommunity/pgbouncer-exporter"
+      args    = ""
+    }
+  }
+  exporters = {
+    for role in ["postgres", "pgbouncer"] : role => {
+      for name, exporter in local.exporter_catalog :
+      name => "${exporter.options} ${exporter.image}@${var.exporter_images[name]}${exporter.args}"
+      if contains(exporter.roles, role) && lookup(var.exporter_images, name, null) != null
+    }
+  }
   bootstrap = {
     region          = var.region
     secret_arn      = one(data.aws_secretsmanager_secret.was[*].arn)
+    data_secret_arn = one(data.aws_secretsmanager_secret.data[*].arn)
     db_name         = var.db_name
     registry        = local.enabled ? split("/", data.aws_ecr_repository.storage["postgres"].repository_url)[0] : null
     credentials     = file("${path.module}/credentials.py")
@@ -44,6 +73,12 @@ data "aws_secretsmanager_secret" "was" {
   name = var.was_secret_name
 }
 
+data "aws_secretsmanager_secret" "data" {
+  count = local.enabled ? 1 : 0
+
+  name = var.data_secret_name
+}
+
 resource "aws_instance" "postgres" {
   count = local.enabled ? 1 : 0
 
@@ -58,6 +93,7 @@ resource "aws_instance" "postgres" {
     image         = local.images["postgres"]
     volume_serial = replace(aws_ebs_volume.postgres_data[0].id, "-", "")
     postgres_host = ""
+    exporters     = local.exporters["postgres"]
   })), "\r\n", "\n")
   user_data_replace_on_change = true
 
@@ -94,6 +130,7 @@ resource "aws_instance" "pgbouncer" {
     image         = local.images["pgbouncer"]
     volume_serial = ""
     postgres_host = aws_instance.postgres[0].private_ip
+    exporters     = local.exporters["pgbouncer"]
   })), "\r\n", "\n")
   user_data_replace_on_change = true
 

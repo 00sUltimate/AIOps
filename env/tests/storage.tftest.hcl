@@ -31,6 +31,7 @@ run "storage_disabled_without_images" {
       length(aws_instance.postgres) == 0 && length(aws_instance.pgbouncer) == 0 &&
       length(aws_ebs_volume.postgres_data) == 0 &&
       length(aws_volume_attachment.postgres_data) == 0 &&
+      length(data.aws_secretsmanager_secret.data) == 0 &&
       length(aws_iam_role.storage) == 0 && length(terraform_data.ready) == 0 &&
       length(data.aws_ecr_image.storage) == 0 &&
       output.pgbouncer_endpoint == null && output.postgres_data_volume_id == null
@@ -44,6 +45,11 @@ run "private_data_hosts_from_images" {
 
   module {
     source = "../modules/storage"
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret.data[0]
+    values = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef" }
   }
 
   variables {
@@ -89,10 +95,14 @@ run "private_data_hosts_from_images" {
         "secretsmanager:GetSecretValue", "ecr:GetAuthorizationToken",
         "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
       ]) &&
-      jsondecode(aws_iam_role_policy.storage[0].policy).Statement[0].Resource == data.aws_secretsmanager_secret.was[0].arn &&
-      data.aws_secretsmanager_secret.was[0].name == "aiops/was"
+      jsondecode(aws_iam_role_policy.storage[0].policy).Statement[0].Resource == [
+        "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/was-abcdef",
+        "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef",
+      ] &&
+      data.aws_secretsmanager_secret.was[0].name == "aiops/was" &&
+      data.aws_secretsmanager_secret.data[0].name == "aiops/data"
     )
-    error_message = "The storage role must only read the WAS secret and pull the two images."
+    error_message = "The storage role must only read the WAS and data secrets and pull the two images."
   }
 
   assert {
@@ -126,4 +136,170 @@ run "reject_image_tags" {
   }
 
   expect_failures = [var.images]
+}
+
+# user data는 볼륨 ID와 사설 주소 때문에 plan에서 미정이라, 모듈의 local.bootstrap에 고정 값을 더해 같은 템플릿을 렌더한다.
+# 각 EC2에 넘기는 role · image · exporters 인자 자체는 이 방법으로 단언할 수 없다.
+run "postgres_boot_script" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret.data[0]
+    values = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef" }
+  }
+
+  variables {
+    images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+    exporter_images = {
+      node      = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      postgres  = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      pgbouncer = null
+    }
+  }
+
+  assert {
+    condition = (
+      local.bootstrap.secret_arn == "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/was-abcdef" &&
+      local.bootstrap.data_secret_arn == "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef"
+    )
+    error_message = "The boot script must read the app account from the WAS secret and the fixed passwords from the data secret."
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.exporters["postgres"])) == toset(["node", "postgres"]) &&
+      toset(keys(local.exporters["pgbouncer"])) == toset(["node"]) &&
+      strcontains(local.exporters["postgres"]["node"], " prom/node-exporter@${var.exporter_images["node"]} ") &&
+      endswith(local.exporters["postgres"]["postgres"], " quay.io/prometheuscommunity/postgres-exporter@${var.exporter_images["postgres"]}")
+    )
+    error_message = "Each host must run the node exporter and its own database exporter by digest, and skip an exporter whose digest is null."
+  }
+
+  # 여러 줄짜리 문자열은 그 줄이 어느 유닛 · 어느 순서에 있는지까지 묶어 단언한다.
+  assert {
+    condition = alltrue([
+      for text in [
+        "<(read_secret '${local.bootstrap.data_secret_arn}')",
+        "SET log_statement = 'none';\nSET log_min_duration_statement = -1;\nSET log_min_error_statement = 'panic';\n",
+        "\nALTER ROLE :\"repl_user\" WITH PASSWORD :'repl_pw';\n",
+        "\nALTER ROLE :\"mon_user\" WITH PASSWORD :'mon_pw';\n",
+        "After=aiops-postgres.service\nPartOf=aiops-postgres.service\nStartLimitIntervalSec=0\n\n[Service]\nType=oneshot\n",
+        "[Install]\nWantedBy=aiops-postgres.service\n",
+        "\nsystemctl enable aiops-postgres-accounts.service\n",
+        "phase=accounts\nretry systemctl start aiops-postgres-accounts.service\nmark READY\n",
+        "After=aiops-postgres.service\nPartOf=aiops-postgres.service\nStartLimitIntervalSec=0\n\n[Service]\nExecStartPre=-/usr/bin/docker rm -f postgres-exporter\n",
+        "\nsystemctl enable --now aiops-node-exporter.service\n",
+        "\nsystemctl enable --now aiops-postgres-exporter.service\n",
+        ] : strcontains(templatefile("../modules/storage/bootstrap.sh.tftpl", merge(local.bootstrap, {
+          role          = "postgres"
+          image         = local.images["postgres"]
+          volume_serial = "vol0"
+          postgres_host = ""
+          exporters     = local.exporters["postgres"]
+      })), text)
+    ])
+    error_message = "The PostgreSQL host must apply both account passwords on every database start without logging them, gate READY on that, and tie its exporter to the database."
+  }
+
+  assert {
+    condition = can(regex("mark READY\n[^\n]*\n[^\n]*\ntrap - EXIT\n(.|\n)*docker run --rm --name node-exporter ", templatefile("../modules/storage/bootstrap.sh.tftpl", merge(local.bootstrap, {
+      role          = "postgres"
+      image         = local.images["postgres"]
+      volume_serial = "vol0"
+      postgres_host = ""
+      exporters     = local.exporters["postgres"]
+    }))))
+    error_message = "Exporters must start after READY with the FAIL trap cleared, so they cannot fail the gate."
+  }
+}
+
+run "pgbouncer_boot_script" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret.data[0]
+    values = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef" }
+  }
+
+  variables {
+    images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+    exporter_images = {
+      pgbouncer = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for check in [
+        ["After=aiops-pgbouncer.service\nPartOf=aiops-pgbouncer.service\nStartLimitIntervalSec=0\n\n[Service]\nExecStartPre=-/usr/bin/docker rm -f pgbouncer-exporter\n", true],
+        ["mark READY\n", true],
+        ["\ntrap - EXIT\n", true],
+        ["aiops-postgres-accounts", false],
+        ["ALTER ROLE", false],
+        [local.bootstrap.data_secret_arn, false],
+        ] : strcontains(templatefile("../modules/storage/bootstrap.sh.tftpl", merge(local.bootstrap, {
+          role          = "pgbouncer"
+          image         = local.images["pgbouncer"]
+          volume_serial = ""
+          postgres_host = "10.42.32.10"
+          exporters     = local.exporters["pgbouncer"]
+      })), check[0]) == check[1]
+    ])
+    error_message = "The PgBouncer host must tie its exporter to PgBouncer and never touch the PostgreSQL accounts or the data secret."
+  }
+}
+
+run "exporters_disabled_by_default" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  assert {
+    condition     = length(local.exporters["postgres"]) == 0 && length(local.exporters["pgbouncer"]) == 0
+    error_message = "No exporter may be planned without a digest."
+  }
+}
+
+run "reject_exporter_image_tag" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  variables {
+    exporter_images = { node = "latest" }
+  }
+
+  expect_failures = [var.exporter_images]
+}
+
+run "reject_unknown_exporter" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  variables {
+    exporter_images = { redis = "sha256:1111111111111111111111111111111111111111111111111111111111111111" }
+  }
+
+  expect_failures = [var.exporter_images]
 }

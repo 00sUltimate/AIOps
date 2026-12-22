@@ -37,6 +37,33 @@ variable "was_secret_name" {
   nullable    = false
 }
 
+variable "data_secret_name" {
+  type        = string
+  description = "Secrets Manager JSON secret whose PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD become the replication and monitoring account passwords"
+  default     = "aiops/data"
+  nullable    = false
+}
+
+variable "exporter_images" {
+  type        = map(string)
+  description = "Public image digests keyed by exporter (node, postgres, pgbouncer). A missing or null digest skips that exporter."
+  default     = {}
+  nullable    = false
+
+  # object 타입은 모르는 키를 조용히 버리므로 map으로 받아 거부한다.
+  validation {
+    condition     = length(setsubtract(keys(var.exporter_images), ["node", "postgres", "pgbouncer"])) == 0
+    error_message = "exporter_images only accepts the keys node, postgres and pgbouncer."
+  }
+
+  validation {
+    condition = alltrue([
+      for digest in values(var.exporter_images) : digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", digest))
+    ])
+    error_message = "Exporter images must be SHA-256 digests such as sha256:<64 hex>."
+  }
+}
+
 variable "db_name" {
   type        = string
   description = "Application database created on first initialization and served through PgBouncer"

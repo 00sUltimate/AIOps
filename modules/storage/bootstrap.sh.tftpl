@@ -10,7 +10,8 @@ phase=network
 trap '[ $? -eq 0 ] || mark FAIL "$phase"' EXIT
 mark START
 
-# 대기 한도 합계를 준비 게이트 15분 안에 둔다: 네트워크 185초 + 재시도 3곳 x 15초 + 볼륨 120초 + 준비 확인 최대 315초 = 약 11분.
+# 정해진 대기 한도의 합계를 준비 게이트 15분 안에 둔다: 네트워크 185초 + 재시도 3곳 x 15초 + 볼륨 120초 + 준비 확인 최대 315초 + 계정 반영 최대 135초 = 800초.
+# 여기에 없는 패키지 설치 · 이미지 pull · 콘솔 출력 지연은 남는 약 100초 안에 들어가야 한다.
 # 같은 apply 에서 NAT가 막 만들어졌으면 포워딩이 켜질 때까지 기다린다. 응답 코드와 상관없이 연결만 확인한다.
 reachable() { curl -sS -o /dev/null --max-time 5 https://api.ecr.${region}.amazonaws.com/; }
 for _ in $(seq 1 18); do
@@ -43,9 +44,19 @@ cat >/usr/local/sbin/aiops-storage-env <<'ENV'
 set -Eeuo pipefail
 umask 077
 install -d -m 0700 /run/aiops-storage
-aws secretsmanager get-secret-value --region ${region} --secret-id '${secret_arn}' \
-  --query SecretString --output text |
+read_secret() { aws secretsmanager get-secret-value --region ${region} --secret-id "$1" --query SecretString --output text; }
+%{ if role == "postgres" ~}
+# 두 번째 조회가 실패하면 빈 입력이 되어 credentials.py 가 거부한다.
+read_secret '${secret_arn}' |
+  python3 /opt/aiops-storage/credentials.py ${role} '${db_name}' '' <(read_secret '${data_secret_arn}') >/run/aiops-storage/${role}.env.tmp
+# 수집기에는 자기 계정만 넘긴다.
+sed -n 's/^MONITOR_DB_USER=/DATA_SOURCE_USER=/p; s/^MONITOR_DB_PASSWORD=/DATA_SOURCE_PASS=/p' \
+  /run/aiops-storage/${role}.env.tmp >/run/aiops-storage/${role}-exporter.env
+%{ else ~}
+read_secret '${secret_arn}' |
   python3 /opt/aiops-storage/credentials.py ${role} '${db_name}' '${postgres_host}' >/run/aiops-storage/${role}.env.tmp
+sed -n 's/^PGBOUNCER_STATS_PASSWORD=/PGPASSWORD=/p' /run/aiops-storage/${role}.env.tmp >/run/aiops-storage/${role}-exporter.env
+%{ endif ~}
 mv /run/aiops-storage/${role}.env.tmp /run/aiops-storage/${role}.env
 ENV
 chmod 0700 /usr/local/sbin/aiops-storage-env
@@ -113,8 +124,49 @@ RestartSec=10
 WantedBy=multi-user.target
 UNIT
 
+# 이미지는 빈 볼륨에서만 계정을 만들므로 DB가 뜰 때마다 비밀번호를 시크릿 값으로 맞춘다.
+cat >/usr/local/sbin/aiops-postgres-accounts <<'ACCOUNTS'
+#!/bin/bash
+set -Eeuo pipefail
+# TCP로 확인해 초기화 중의 임시 서버(소켓 전용)를 건너뛴다.
+docker exec postgres pg_isready -q -h 127.0.0.1 -U postgres
+# 비밀번호는 컨테이너 환경에서 psql이 직접 읽고, 문장이 서버 로그에 남지 않게 세션 로그를 끈다.
+docker exec -i postgres psql -Xq -v ON_ERROR_STOP=1 -v VERBOSITY=terse -U postgres -d postgres <<'SQL'
+SET log_statement = 'none';
+SET log_min_duration_statement = -1;
+SET log_min_error_statement = 'panic';
+\getenv repl_user REPLICATION_USER
+\getenv repl_pw REPLICATION_PASSWORD
+\getenv mon_user MONITOR_DB_USER
+\getenv mon_pw MONITOR_DB_PASSWORD
+ALTER ROLE :"repl_user" WITH PASSWORD :'repl_pw';
+ALTER ROLE :"mon_user" WITH PASSWORD :'mon_pw';
+SQL
+ACCOUNTS
+chmod 0700 /usr/local/sbin/aiops-postgres-accounts
+# DB 유닛의 ExecStartPost로 두면 긴 복구 중의 실패가 DB를 내리므로 유닛을 나눈다.
+cat >/etc/systemd/system/aiops-postgres-accounts.service <<'UNIT'
+[Unit]
+Description=Apply PostgreSQL account passwords from the secret
+After=aiops-postgres.service
+PartOf=aiops-postgres.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/aiops-postgres-accounts
+TimeoutStartSec=30
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=aiops-postgres.service
+UNIT
+
 phase=start
 systemctl daemon-reload
+systemctl enable aiops-postgres-accounts.service
 systemctl enable --now aiops-postgres.service
 
 phase=ready
@@ -157,4 +209,42 @@ for _ in $(seq 1 45); do
   sleep 5
 done
 ready
+%{ if role == "postgres" ~}
+phase=accounts
+retry systemctl start aiops-postgres-accounts.service
+%{ endif ~}
 mark READY
+
+# 수집기는 부가 기능이라 여기부터의 실패는 FAIL로 남기지 않는다. 이미지 pull도 유닛이 재시도한다.
+trap - EXIT
+%{ for name, run in exporters ~}
+cat >/etc/systemd/system/aiops-${name}-exporter.service <<'UNIT'
+[Unit]
+Description=${name} exporter container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+%{ if name == role ~}
+# DB 컨테이너가 다시 뜨면 env 파일도 새로 쓰이므로 함께 재시작한다.
+After=aiops-${role}.service
+PartOf=aiops-${role}.service
+%{ endif ~}
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f ${name}-exporter
+ExecStart=/usr/bin/docker run --rm --name ${name}-exporter --network host --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges ${run}
+ExecStop=/usr/bin/docker stop ${name}-exporter
+# DB 재시작이 수집기 종료를 기다리므로 상한을 둔다.
+TimeoutStopSec=10
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+%{ endfor ~}
+systemctl daemon-reload
+%{ for name in keys(exporters) ~}
+systemctl enable --now aiops-${name}-exporter.service
+%{ endfor ~}
