@@ -34,6 +34,20 @@ variable "security_group_id" {
   description = "Security group attached to the monitoring host, null while images is null"
 }
 
+variable "vpc_id" {
+  type        = string
+  description = "VPC of this deployment. Only its instances become scrape targets."
+}
+
+variable "was_service" {
+  type = object({
+    cluster = string
+    service = string
+  })
+  description = "Names of the ECS cluster and service whose tasks become the was scrape targets, null without a WAS"
+  default     = null
+}
+
 variable "alertmanager_webhook_url" {
   type        = string
   description = "URL Alertmanager posts alerts to. Alertmanager runs only with both this and alertmanager_webhook_secret."

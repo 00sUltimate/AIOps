@@ -1,6 +1,6 @@
 # 모니터링 호스트
 
-기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 DockerSource의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 이미지를 ECR에서 다이제스트로 받아 실행한다. 수집 설정 · 알림 규칙 · 대시보드는 이미지 안에 있으므로 바꾸려면 DockerSource에서 고쳐 새 다이제스트를 넣는다. EC2는 공인 IP나 인바운드 규칙이 없다. 앱 서브넷의 NAT를 거쳐 80 · 443으로만 나간다.
+기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 DockerSource의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 이미지를 ECR에서 다이제스트로 받아 실행한다. 수집 설정 · 알림 규칙 · 대시보드는 이미지 안에 있으므로 바꾸려면 DockerSource에서 고쳐 새 다이제스트를 넣는다. EC2는 공인 IP나 인바운드 규칙이 없다. 앱 서브넷의 NAT를 거쳐 80 · 443으로 나가고, VPC 안에서는 아래 수집 포트로만 나간다.
 
 | 컨테이너 | EC2에서 여는 주소 | 메모리 상한 | 데이터 |
 | --- | --- | --- | --- |
@@ -8,7 +8,20 @@
 | Grafana | `127.0.0.1:3000` | 640 MiB | `/srv/monitoring/grafana` |
 | Alertmanager | `127.0.0.1:9093` | 128 MiB | `/srv/monitoring/alertmanager` |
 
-**아직 수집하는 지표가 없다.** Prometheus는 EC2의 `/etc/monitoring/targets`에서 대상 파일을 읽는데, 이 디렉터리를 채우는 작업과 수집 포트를 여는 규칙은 후속 작업이다. 그때까지 대상이 없다는 알림(`TargetsAbsent`)이 발화 상태로 남는다.
+## 수집 대상 탐색
+
+EC2의 systemd timer `aiops-discover-targets`가 1분마다 AWS에서 대상을 찾아 `/etc/monitoring/targets`에 Prometheus의 대상 파일을 쓴다. 컨테이너를 다시 시작하지 않아도 반영된다.
+
+| 파일 | 대상 | 포트 | `target` 라벨 |
+| --- | --- | --- | --- |
+| `node.yml` | `MetricsTargets` 태그에 `node`가 있는 EC2 (`role` 라벨도 붙는다) | 9100 | `node:<역할>` |
+| `postgres.yml` · `pgbouncer.yml` · `redis.yml` · `mongodb.yml` | 태그에 그 수집기가 있는 EC2 | 9187 · 9127 · 9121 · 9216 | `<이름>:main` |
+| `nginx.yml` | 같음 | 9113 | `nginx:db-proxy` |
+| `was.yml` | WAS ECS 서비스의 실행 중인 태스크 | 8081 | `ecs:was-api` |
+
+- EC2는 이 배포의 VPC 안에서 [수집 대상 태그](../README.md#지표-수집기와-수집-대상-태그)로 찾는다. 멈춘 EC2도 대상에 남아 `up == 0`으로 보인다. 수집기를 켜지 않은 종류는 대상이 비어 `TargetsAbsent` 알림이 발화 상태로 남는다.
+- AWS 조회가 실패하면 그 조회가 만드는 파일은 직전 내용을 유지하고 서비스가 실패로 끝난다. EC2와 ECS 조회는 서로 영향을 주지 않는다. `MetricsTargets`에 틀린 항목이 있으면 그 항목만 빠지고 역시 실패로 남는다. 이 실패를 알리는 알림은 없으므로 대상이 이상하면 `sudo journalctl -u aiops-discover-targets`를 본다.
+- 모니터링 EC2는 WAS 배포를 기다리지 않고 만들어진다. WAS의 ECS 서비스가 아직 없으면 `list-tasks`가 실패해 `was.yml`이 갱신되지 않고 `aiops-discover-targets.service`가 실패로 남는다. 서비스가 생기면 다음 실행부터 저절로 풀리며, `systemctl status aiops-discover-targets.service`로 확인한다.
 
 ## 켜기
 
@@ -30,7 +43,7 @@
    alertmanager_webhook_secret = { name = "aiops/example", key = "WEBHOOK_TOKEN" }
    ```
 
-   주소는 user data에 남으므로 비밀을 넣지 않는다. 토큰은 Alertmanager가 시작할 때마다 EC2가 시크릿에서 그 키 하나만 꺼내 `/run/aiops-monitoring/alertmanager.env`(0600)로 넘긴다. Docker는 이 값을 컨테이너 설정(`/var/lib/docker/containers/<id>/config.v2.json`)에 평문으로 기록한다. 컨테이너가 도는 동안 루트 볼륨에 있고, 정상 종료하면 컨테이너와 함께 지워지지만 EC2나 Docker가 비정상 종료하면 꺼진 볼륨에 남는다. 토큰이 볼륨에 있는 동안 뜬 스냅샷에도 남는다. 루트 볼륨은 암호화되어 있고, EC2에서는 root만 이 파일이나 `docker inspect`로 토큰을 읽을 수 있다. 지금 보안 그룹은 80 · 443으로만 나가므로 다른 포트의 웹훅에는 아직 닿지 않는다.
+   주소는 user data에 남으므로 비밀을 넣지 않는다. 토큰은 Alertmanager가 시작할 때마다 EC2가 시크릿에서 그 키 하나만 꺼내 `/run/aiops-monitoring/alertmanager.env`(0600)로 넘긴다. Docker는 이 값을 컨테이너 설정(`/var/lib/docker/containers/<id>/config.v2.json`)에 평문으로 기록한다. 컨테이너가 도는 동안 루트 볼륨에 있고, 정상 종료하면 컨테이너와 함께 지워지지만 EC2나 Docker가 비정상 종료하면 꺼진 볼륨에 남는다. 토큰이 볼륨에 있는 동안 뜬 스냅샷에도 남는다. 루트 볼륨은 암호화되어 있고, EC2에서는 root만 이 파일이나 `docker inspect`로 토큰을 읽을 수 있다. 지금 보안 그룹은 80 · 443과 수집 포트로만 나가므로 다른 포트의 웹훅에는 아직 닿지 않는다.
 
 이전 입력 `observability_enabled`는 없어졌다. 배포 입력에 남아 있으면 지운다.
 
@@ -55,4 +68,4 @@ Prometheus(`9090`)와 Alertmanager(`9093`)도 두 포트 번호만 바꿔 같은
 
 - 준비 게이트가 없어 부팅이 실패해도 apply는 성공한다. 적용한 뒤 위 방법으로 Grafana와 Prometheus가 열리는지 확인한다. 안 되면 `sudo tail -n 80 /var/log/cloud-init-output.log`와 `sudo journalctl -u aiops-prometheus`(또는 `aiops-grafana`, `aiops-alertmanager`)를 본다.
 - 부팅 중에 실패했다면 원인을 고친 뒤 EC2를 종료하고 다시 적용한다. 컨테이너가 죽는 것은 systemd가 10초마다 다시 시작한다.
-- 다이제스트나 웹훅 입력을 바꾸면 EC2가 교체된다. 사설 IP는 별도 네트워크 인터페이스에 있어 유지되지만, 지표 기록과 Grafana의 로컬 설정 · 암호는 루트 볼륨과 함께 지워지고 새로 시작한다. 재부팅에는 남는다.
+- 다이제스트나 웹훅 입력, 탐색 스크립트를 바꾸거나 WAS 배포를 처음 켜고 끄면 EC2가 교체된다. 사설 IP는 별도 네트워크 인터페이스에 있어 유지되지만, 지표 기록과 Grafana의 로컬 설정 · 암호는 루트 볼륨과 함께 지워지고 새로 시작한다. 재부팅에는 남는다.

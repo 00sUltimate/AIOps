@@ -200,6 +200,8 @@ module "observability" {
   images                      = var.observability_images
   app_subnet_id               = module.network.app_placement.primary_subnet_id
   security_group_id           = lookup(module.common.security_group_ids, "monitoring", null)
+  vpc_id                      = module.network.vpc_id
+  was_service                 = module.compute.was_service
   alertmanager_webhook_url    = var.alertmanager_webhook_url
   alertmanager_webhook_secret = var.alertmanager_webhook_secret
 }

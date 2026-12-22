@@ -13,6 +13,11 @@ output "private_ip" {
   value       = one(aws_network_interface.monitoring[*].private_ip)
 }
 
+output "discovery" {
+  description = "VPC and ECS service in which the host looks for scrape targets"
+  value       = { vpc_id = var.vpc_id, was_service = var.was_service }
+}
+
 output "alertmanager_enabled" {
   description = "Whether the host runs Alertmanager, which needs both webhook inputs"
   value       = local.alertmanager_enabled
