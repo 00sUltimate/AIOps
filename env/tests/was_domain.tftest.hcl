@@ -13,6 +13,10 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "us_east_1"
+}
+
 variables {
   aws_account_id                = "123456789012"
   network_availability_zone_ids = ["apne2-az1", "apne2-az2"]

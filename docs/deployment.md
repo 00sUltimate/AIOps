@@ -75,6 +75,35 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 3. 승인 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP의 GET 상태 점검은 기존 모니터링용으로 유지한다. 일반 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
 4. 전환에 문제가 생기면 인증서를 지우지 않고 `was_https_enabled`만 false로 되돌린 계획을 검토한다. 이때 HTTPS와 관리 대상 A Alias가 제거되어 외부 서비스 접근이 중단된다. ECS와 HTTP 상태 점검은 유지된다.
 
+## 웹 정적 호스팅 (CloudFront)
+
+`web_bucket_name`을 지정하면 `modules/web`이 기존 S3 버킷의 웹 번들을 `www.jihodoo.shop`으로 서비스한다. 기본값 null에서는 CloudFront, 버킷 정책, Route 53 레코드와 관련 조회를 모두 건너뛴다. 웹 번들은 API를 같은 출처의 `/api/v1/...`로만 호출하고 WAS는 CORS를 열지 않으므로 CloudFront가 `/api/*` 요청을 API 도메인으로 전달한다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `web_bucket_name` | `null` | 웹 번들이 있는 기존 S3 버킷. Terraform은 버킷을 만들지 않는다. |
+| `web_domain` | `www.jihodoo.shop` | CloudFront 별칭과 Route 53 A 별칭 이름 |
+| `web_zone_name` | `jihodoo.shop` | `web_domain`을 포함한 퍼블릭 호스팅 영역 |
+| `web_api_origin_domain` | `api.jihodoo.shop` | `/api/*`를 전달할 HTTPS 오리진 |
+
+### 사전 준비
+
+1. 배포 계정의 **버지니아 북부(us-east-1)** ACM에 `web_domain` 인증서를 발급해 `ISSUED` 상태로 만든다. CloudFront는 다른 리전의 인증서를 쓰지 못하므로 서울 인증서로는 대체할 수 없다.
+2. 웹 번들 버킷을 미리 만든다. Terraform은 이 버킷에 CloudFront OAC의 `s3:GetObject`만 허용하는 버킷 정책을 붙이며 기존 버킷 정책은 이 정책으로 교체된다. 퍼블릭 접근 차단은 켠 채로 둔다.
+3. CloudFront는 IPv6를 켜므로 `web_domain`에 A와 AAAA 별칭을 함께 만든다. 같은 이름의 기존 A 또는 AAAA 레코드가 있으면 덮어쓰지 않고 실패하므로 먼저 정리한다.
+4. 버킷이 고객 관리 KMS 키(SSE-KMS)로 암호화돼 있으면 키 정책에 서비스 주체 `cloudfront.amazonaws.com`의 `kms:Decrypt`를 이 배포 ARN 조건으로 허용해야 한다. 없으면 객체 요청이 403으로 실패한다.
+5. us-east-1 provider는 웹을 꺼 둔 상태에서도 매 plan마다 구성되어 us-east-1에서도 자격 증명과 계정을 확인한다. 실행 역할이나 조직 정책(SCP)이 리전을 제한하면 웹을 쓰지 않는 배포도 실패할 수 있으므로 us-east-1 호출을 허용한다.
+6. `web_api_origin_domain`은 실제 WAS가 HTTPS로 응답하는 도메인과 맞아야 한다. 현재 Compute는 WAS를 `jihodoo.shop`으로 공개하므로 `api.jihodoo.shop`이 준비되기 전에는 이 값을 실제 WAS 도메인으로 지정한다.
+
+기본 동작은 원본의 Cache-Control을 따르는 관리형 캐시 정책을 쓰고, 확장자가 없는 경로는 CloudFront Function이 `/index.html`로 바꾼다. `/api/*`는 캐시하지 않고 Host를 제외한 뷰어 헤더·쿠키·쿼리를 그대로 전달한다. 배포 후 `terraform -chdir=env output web`으로 배포 ID와 CloudFront 도메인을 확인한다.
+
+### Terraform 실행 역할에 추가할 권한
+
+권한 정책은 이 저장소 밖에서 관리한다. 웹 배포를 켜기 전에 AWS 관리자가 아래 액션을 검토해 추가한다. Route 53 조회 권한은 Compute HTTPS 전환에서 이미 필요하다.
+
+- 조회(plan): `cloudfront:GetDistribution`, `cloudfront:ListTagsForResource`, `cloudfront:GetOriginAccessControl`, `cloudfront:DescribeFunction`, `cloudfront:GetFunction`, `cloudfront:ListCachePolicies`, `cloudfront:GetCachePolicy`, `cloudfront:ListOriginRequestPolicies`, `cloudfront:GetOriginRequestPolicy`, us-east-1의 `acm:ListCertificates`, `acm:DescribeCertificate`, `acm:ListTagsForCertificate`, 웹 버킷의 `s3:ListBucket`, `s3:GetBucketLocation`, `s3:GetBucketPolicy`, `route53:ListHostedZones`, `route53:GetHostedZone`, `route53:ListResourceRecordSets`, `route53:GetChange`
+- 적용(apply): `cloudfront:CreateDistribution`, `cloudfront:UpdateDistribution`, `cloudfront:DeleteDistribution`, `cloudfront:TagResource`, `cloudfront:UntagResource`, `cloudfront:CreateOriginAccessControl`, `cloudfront:UpdateOriginAccessControl`, `cloudfront:DeleteOriginAccessControl`, `cloudfront:CreateFunction`, `cloudfront:UpdateFunction`, `cloudfront:PublishFunction`, `cloudfront:DeleteFunction`, 웹 버킷의 `s3:PutBucketPolicy`, `s3:DeleteBucketPolicy`, 해당 호스팅 영역의 `route53:ChangeResourceRecordSets`
+
 ## 배포 후 확인과 복구
 
 Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크 수와 리비전이 기대값과 일치하는지 검사한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.

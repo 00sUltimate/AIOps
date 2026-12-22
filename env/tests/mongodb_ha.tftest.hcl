@@ -7,6 +7,10 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "us_east_1"
+}
+
 run "disabled_by_default" {
   command = plan
   variables {
