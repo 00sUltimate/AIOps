@@ -52,6 +52,11 @@ aws secretsmanager get-secret-value --region ${region} --secret-id '${secret_arn
   --query SecretString --output text |
 %{ endif ~}
   python3 /opt/aiops-host/env_file.py /opt/aiops-host/config.json >/run/aiops-host/${name}.env.tmp
+%{ for key in values(secret_files) ~}
+# 파일로 넘길 값은 컨테이너 환경에서 뺀다.
+sed -n 's/^${key}=//p' /run/aiops-host/${name}.env.tmp >/run/aiops-host/${name}-${key}
+sed -i '/^${key}=/d' /run/aiops-host/${name}.env.tmp
+%{ endfor ~}
 mv /run/aiops-host/${name}.env.tmp /run/aiops-host/${name}.env
 ENV
 chmod 0700 /usr/local/sbin/aiops-host-env
@@ -69,19 +74,53 @@ unset DOCKER_CONFIG
 phase=secret
 retry /usr/local/sbin/aiops-host-env
 
+%{ if data_path != null ~}
+phase=volume
+device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_serial}
+# 볼륨 연결은 인스턴스가 뜬 뒤에 이뤄진다.
+for _ in $(seq 1 60); do
+  [ -e "$device" ] && break
+  sleep 2
+done
+test -e "$device"
+probe=0
+blkid -p "$device" >/dev/null || probe=$?
+# 2는 "파일시스템 없음"이다. 그 밖의 실패에서 포맷하면 데이터를 지운다.
+if [ "$probe" -eq 2 ]; then
+  mkfs.xfs "$device"
+elif [ "$probe" -ne 0 ]; then
+  false
+fi
+uuid=$(blkid -s UUID -o value "$device")
+test -n "$uuid"
+install -d -m 0755 /srv/${name}
+grep -q "^UUID=$uuid " /etc/fstab || echo "UUID=$uuid /srv/${name} xfs defaults,nofail 0 0" >>/etc/fstab
+systemctl daemon-reload
+mountpoint -q /srv/${name} || mount /srv/${name}
+mountpoint -q /srv/${name}
+# 마운트 뒤에만 만들어 루트 디스크 초기화를 막는다.
+install -d -m 0700 /srv/${name}/data
+
+%{ endif ~}
 cat >/etc/systemd/system/aiops-${name}.service <<'UNIT'
 [Unit]
 Description=${name} container
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
+%{ if data_path != null ~}
+RequiresMountsFor=/srv/${name}
+%{ endif ~}
 StartLimitIntervalSec=0
 
 [Service]
+%{ if data_path != null ~}
+ExecStartPre=/usr/bin/mountpoint -q /srv/${name}
+%{ endif ~}
 ExecStartPre=/usr/local/sbin/aiops-host-env
 ExecStartPre=-/usr/bin/docker rm -f ${name}
-ExecStart=/usr/bin/docker run --rm --name ${name} --network host --pull never --env-file /run/aiops-host/${name}.env ${image}
-ExecStop=/usr/bin/docker stop -t 30 ${name}
+ExecStart=/usr/bin/docker run --rm --name ${name} --network host --pull never --env-file /run/aiops-host/${name}.env%{ if data_path != null } --mount type=bind,src=/srv/${name}/data,dst=${data_path}%{ endif }%{ for path, key in secret_files } --mount type=bind,src=/run/aiops-host/${name}-${key},dst=${path},readonly%{ endfor } ${image}
+ExecStop=/usr/bin/docker stop -t ${stop_timeout} ${name}
 Restart=always
 RestartSec=10
 

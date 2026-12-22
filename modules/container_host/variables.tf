@@ -30,6 +30,13 @@ variable "security_group_id" {
   description = "Security group attached to the host"
 }
 
+variable "stable_address" {
+  type        = bool
+  description = "Keep the private IPv4 address when the host is replaced, by attaching a separate network interface"
+  default     = false
+  nullable    = false
+}
+
 variable "instance_type" {
   type        = string
   description = "EC2 instance type of the host"
@@ -84,6 +91,58 @@ variable "secret_env" {
   validation {
     condition     = length(var.secret_env) == 0 || var.secret_name != null
     error_message = "secret_env needs secret_name."
+  }
+}
+
+variable "secret_files" {
+  type        = map(string)
+  description = "Absolute container path to the key of secret_name whose single-line value is mounted there as a read-only file"
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for path, key in var.secret_files : can(regex("^/[A-Za-z0-9._/-]+$", path)) && can(regex("^[A-Za-z_][A-Za-z0-9_]*$", key))
+    ])
+    error_message = "secret_files keys must be absolute container paths and values must be shell-style names of secret keys."
+  }
+
+  validation {
+    condition     = length(var.secret_files) == 0 || var.secret_name != null
+    error_message = "secret_files needs secret_name."
+  }
+
+  validation {
+    condition     = length(setintersection(values(var.secret_files), keys(var.secret_env))) == 0
+    error_message = "A secret_files key must not also be a secret_env variable, because it is removed from the container environment."
+  }
+}
+
+variable "data_volume" {
+  type = object({
+    size_gib          = number
+    availability_zone = string
+    container_path    = string
+  })
+  description = "Encrypted EBS volume mounted at container_path. It survives host replacement and leaves a snapshot when deleted. Null keeps no data."
+  default     = null
+
+  validation {
+    condition     = var.data_volume == null ? true : var.data_volume.size_gib >= 1 && floor(var.data_volume.size_gib) == var.data_volume.size_gib
+    error_message = "data_volume.size_gib must be a positive integer."
+  }
+}
+
+variable "stop_timeout" {
+  type        = number
+  description = "Seconds the container gets to stop before it is killed"
+  default     = 30
+  nullable    = false
+
+  # systemd의 기본 종료 상한 90초가 먼저 오면 유예가 의미 없다.
+  validation {
+    condition     = var.stop_timeout >= 1 && var.stop_timeout <= 80 && floor(var.stop_timeout) == var.stop_timeout
+    error_message = "stop_timeout must be an integer between 1 and 80, below the 90 seconds systemd allows."
   }
 }
 

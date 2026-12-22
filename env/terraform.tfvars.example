@@ -55,6 +55,13 @@ nginx_exclusive = false
 # 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Nginx EC2만 교체된다.
 nginx_boot_generation = 0
 
+# ECR의 tripadvisor/mongodb에 게시된 이미지 다이제스트. null이면 MongoDB EC2 · 데이터 볼륨 · 보안 그룹을 만들지 않는다. README의 MongoDB 절 참고.
+# mongodb_image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+mongodb_image_digest         = null
+mongodb_data_volume_size_gib = 20
+# 부팅이 실패했거나 계정 비밀번호를 바꿨으면 값을 1 올려 다시 적용한다. MongoDB EC2만 교체되고 데이터 볼륨은 유지된다.
+mongodb_boot_generation = 0
+
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null
 

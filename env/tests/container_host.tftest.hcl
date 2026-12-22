@@ -157,3 +157,149 @@ run "reject_secret_env_without_secret" {
 
   expect_failures = [var.secret_env]
 }
+
+run "host_without_volume_or_interface" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  assert {
+    condition = (
+      length(aws_ebs_volume.data) == 0 && length(aws_volume_attachment.data) == 0 && length(aws_network_interface.this) == 0 && output.data_volume_id == null &&
+      !strcontains(aws_instance.this.user_data, "/srv/") && !strcontains(aws_instance.this.user_data, "--mount") &&
+      strcontains(aws_instance.this.user_data, "ExecStop=/usr/bin/docker stop -t 30 redis\n")
+    )
+    error_message = "Without a data volume and secret files the host must plan no volume or separate interface, mount nothing and keep the 30 second stop timeout."
+  }
+}
+
+# user data는 볼륨 ID 때문에 plan에서 미정이라, 모듈의 local.bootstrap에 고정 값을 더해 같은 템플릿을 렌더한다.
+# 볼륨 ID가 템플릿과 연결에 그대로 넘어가는지, 준비 게이트가 볼륨 연결을 기다리는지는 이 방법으로 단언할 수 없다.
+run "data_volume_and_secret_files" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    secret_files = { "/run/secrets/keyfile" = "KEYFILE" }
+    data_volume  = { size_gib = 30, availability_zone = "ap-northeast-2a", container_path = "/data/db" }
+    stop_timeout = 40
+  }
+
+  assert {
+    condition = (
+      length(aws_ebs_volume.data) == 1 && length(aws_volume_attachment.data) == 1 &&
+      one(aws_ebs_volume.data).encrypted && one(aws_ebs_volume.data).final_snapshot &&
+      one(aws_ebs_volume.data).type == "gp3" && one(aws_ebs_volume.data).size == 30 &&
+      one(aws_ebs_volume.data).availability_zone == "ap-northeast-2a" &&
+      one(aws_volume_attachment.data).stop_instance_before_detaching
+    )
+    error_message = "The data volume must be separate from the host, encrypted, snapshot on deletion and detach only from a stopped host."
+  }
+
+  # 여러 줄짜리 문자열은 순서까지 묶어 단언한다.
+  assert {
+    condition = alltrue([
+      for text in [
+        "device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0\n",
+        "if [ \"$probe\" -eq 2 ]; then\n  mkfs.xfs \"$device\"\nelif [ \"$probe\" -ne 0 ]; then\n  false\nfi\n",
+        "mountpoint -q /srv/redis\n# 마운트 뒤에만 만들어 루트 디스크 초기화를 막는다.\ninstall -d -m 0700 /srv/redis/data\n",
+        "RequiresMountsFor=/srv/redis\nStartLimitIntervalSec=0\n\n[Service]\nExecStartPre=/usr/bin/mountpoint -q /srv/redis\nExecStartPre=/usr/local/sbin/aiops-host-env\n",
+        "\"secret_env\":{\"KEYFILE\":\"KEYFILE\",\"REDIS_PASSWORD\":\"REDIS_PASSWORD\"}",
+        "sed -n 's/^KEYFILE=//p' /run/aiops-host/redis.env.tmp >/run/aiops-host/redis-KEYFILE\nsed -i '/^KEYFILE=/d' /run/aiops-host/redis.env.tmp\nmv /run/aiops-host/redis.env.tmp /run/aiops-host/redis.env\n",
+        "--env-file /run/aiops-host/redis.env --mount type=bind,src=/srv/redis/data,dst=/data/db --mount type=bind,src=/run/aiops-host/redis-KEYFILE,dst=/run/secrets/keyfile,readonly 123456789012.dkr.ecr",
+        "ExecStop=/usr/bin/docker stop -t 40 redis\n",
+      ] : strcontains(templatefile("../modules/container_host/bootstrap.sh.tftpl", merge(local.bootstrap, { volume_serial = "vol0" })), text)
+    ])
+    error_message = "The boot script must mount the volume before the container, never format a disk it cannot read, hand secret files over as files only and use the stop timeout."
+  }
+}
+
+# 인스턴스에 붙는 인터페이스의 ID와 사설 주소는 plan에서 미정이라 개수 · 장치 번호까지만 단언한다.
+# 인스턴스의 서브넷 · 보안 그룹 · 공인 IP 인자를 비웠는지도 단언할 수 없다. 남아 있으면 모의 provider는 통과시키고 실제 plan이 충돌 오류로 거부한다.
+run "stable_address" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    stable_address = true
+  }
+
+  assert {
+    condition = (
+      length(aws_network_interface.this) == 1 &&
+      one(aws_network_interface.this).subnet_id == var.subnet_id &&
+      one(aws_network_interface.this).security_groups == toset([var.security_group_id]) &&
+      length(aws_instance.this.network_interface) == 1 &&
+      one(aws_instance.this.network_interface).device_index == 0 &&
+      !one(aws_instance.this.network_interface).delete_on_termination &&
+      output.wiring.subnet_id == var.subnet_id && output.wiring.security_group_ids == toset([var.security_group_id])
+    )
+    error_message = "A stable address must come from a separate interface in the supplied subnet and security group that is the primary interface of the host and outlives it."
+  }
+}
+
+run "reject_secret_files_without_secret" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    secret_name  = null
+    secret_env   = {}
+    secret_files = { "/run/secrets/keyfile" = "KEYFILE" }
+  }
+
+  expect_failures = [var.secret_files]
+}
+
+run "reject_secret_file_also_in_environment" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    secret_files = { "/run/secrets/password" = "REDIS_PASSWORD" }
+  }
+
+  expect_failures = [var.secret_files]
+}
+
+run "reject_stop_timeout_above_systemd_limit" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    stop_timeout = 90
+  }
+
+  expect_failures = [var.stop_timeout]
+}
+
+run "reject_empty_data_volume" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    data_volume = { size_gib = 0, availability_zone = "ap-northeast-2a", container_path = "/data/db" }
+  }
+
+  expect_failures = [var.data_volume]
+}

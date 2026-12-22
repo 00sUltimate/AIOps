@@ -57,6 +57,23 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - 배포 키: Redis EC2 역할(`aiops-host-*`)의 `iam:PassRole`(`ec2.amazonaws.com` 한정), `tripadvisor/redis`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, `aiops/data`의 `secretsmanager:DescribeSecret`. 역할 · 인라인 정책 · 인스턴스 프로필 관리와 준비 게이트의 `ec2:GetConsoleOutput`은 기존 범위에 든다.
 - 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `redis_boot_generation`을 1 올려 다시 적용한다. Redis EC2만 교체되고 캐시는 비어서 시작한다.
 
+### MongoDB 선행 조건
+
+`mongodb_image_digest`를 지정하기 전에 아래를 준비한다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.
+
+- 서울 리전 ECR의 `tripadvisor/mongodb` 저장소에 DockerSource 이미지를 게시하고 그 다이제스트를 `TFVARS_JSON`의 `mongodb_image_digest`에 넣는다.
+- Secrets Manager의 `aiops/data` JSON 시크릿(다른 이름은 `data_secret_name`)에 아래 키를 비어 있지 않은 문자열로 넣는다(줄바꿈 금지).
+
+  | 키 | 값 |
+  | --- | --- |
+  | `MONGO_INITDB_ROOT_USERNAME` · `MONGO_INITDB_ROOT_PASSWORD` | 관리자 계정. 첫 초기화 때만 만들어진다. |
+  | `MONGO_MONITOR_USER` · `MONGO_MONITOR_PASSWORD` | 지표 수집 계정. 사용자 이름이 관리자와 달라야 한다. |
+  | `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` | 코어 전용 계정. 비밀번호를 접속 URI에 넣을 때는 percent-encoding이 필요하므로 영문자와 숫자만 쓰면 편하다. |
+  | `MONGO_KEYFILE` | `openssl rand -base64 756 \| tr -d '\n'`의 출력 한 줄(base64 문자, 1024자 이하). 뒤에 붙을 멤버도 같은 값을 쓴다. |
+
+- 배포 키: `tripadvisor/mongodb`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`. `aiops-host-*` 역할의 `iam:PassRole`과 `aiops/data`의 `secretsmanager:DescribeSecret`은 Redis 때 추가한 범위에 든다. 데이터 볼륨의 생성 · 연결 · 삭제 스냅샷은 Storage가 쓰는 EBS 권한과 같다.
+- 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `mongodb_boot_generation`을 1 올려 다시 적용한다. MongoDB EC2만 교체되고 데이터 볼륨과 사설 IP는 유지된다.
+
 ### Nginx 전환
 
 `nginx_image_digest`를 지정하면 WAS의 DB · Redis 경로가 Nginx 한 대로 바뀐다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.

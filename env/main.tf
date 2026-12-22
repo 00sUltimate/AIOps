@@ -112,6 +112,45 @@ module "nginx" {
   boot_generation = var.nginx_boot_generation
 }
 
+# rs-init.sh는 여러 번 돌려도 되고 쓰기 가능한 PRIMARY와 계정까지 확인해야 성공하므로 초기화와 준비 확인을 겸한다.
+# 멤버 주소는 다른 호스트가 닿아야 하므로 localhost가 아니라 사설 IP로 등록한다. IP가 바뀌면 기존 볼륨은 PRIMARY가 되지 못하므로 고정한다.
+module "mongodb" {
+  count  = var.mongodb_image_digest == null ? 0 : 1
+  source = "../modules/container_host"
+
+  name              = "mongodb"
+  tags              = var.tags
+  region            = var.region
+  subnet_id         = module.network.storage_placement.data_subnet_id
+  security_group_id = module.common.security_group_ids.mongodb
+  stable_address    = true
+  instance_type     = "t3.small"
+  image             = { repository = "tripadvisor/mongodb", digest = var.mongodb_image_digest }
+  environment       = { MONGO_REPLSET = "rs0", MONGO_CORE_DB = "aiops" }
+  secret_name       = var.data_secret_name
+  secret_env = {
+    for key in [
+      "MONGO_INITDB_ROOT_USERNAME", "MONGO_INITDB_ROOT_PASSWORD",
+      "MONGO_MONITOR_USER", "MONGO_MONITOR_PASSWORD",
+      "MONGO_CORE_USER", "MONGO_CORE_PASSWORD",
+    ] : key => key
+  }
+  secret_files = { "/run/secrets/mongo-keyfile" = "MONGO_KEYFILE" }
+  data_volume = {
+    size_gib          = var.mongodb_data_volume_size_gib
+    availability_zone = module.network.storage_placement.data_subnet_availability_zone
+    container_path    = "/data/db"
+  }
+  # 멤버 목록에 닿지 않는 2번째 멤버가 있으면 종료에 약 18초가 걸린다. 이미지 README가 40초를 요구한다.
+  stop_timeout = 40
+  ready_command = join(" && ", [
+    "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
+    "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
+    "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
+  ])
+  boot_generation = var.mongodb_boot_generation
+}
+
 module "observability" {
   source = "../modules/observability"
 
@@ -133,5 +172,6 @@ module "common" {
   app_port        = var.app_port
   redis_enabled   = var.redis_image_digest != null
   nginx_enabled   = var.nginx_image_digest != null
+  mongodb_enabled = var.mongodb_image_digest != null
   nginx_exclusive = var.nginx_exclusive
 }
