@@ -170,9 +170,11 @@ run "nginx_host_wiring" {
       public_subnet_ids   = { apne2-az1 = "subnet-00000000000000001", apne2-az2 = "subnet-00000000000000002" }
       app_subnet_ids      = { apne2-az1 = "subnet-00000000000000003", apne2-az2 = "subnet-00000000000000004" }
       data_subnet_ids     = { apne2-az1 = "subnet-00000000000000005", apne2-az2 = "subnet-00000000000000006" }
-      primary             = { app_subnet_id = "subnet-00000000000000003", data_subnet_id = "subnet-00000000000000005" }
-      scale_out           = { app_subnet_id = "subnet-00000000000000004" }
-      storage_placement   = { data_subnet_id = "subnet-00000000000000005", data_subnet_availability_zone = "ap-northeast-2a" }
+      # app 서브넷은 app_placement에만 둔다. 다른 출력에서 읽으면 삭제 때 NAT 경로가 먼저 지워질 수 있어 plan이 실패해야 한다.
+      primary           = { data_subnet_id = "subnet-00000000000000005" }
+      scale_out         = {}
+      app_placement     = { primary_subnet_id = "subnet-00000000000000003", scale_out_subnet_id = "subnet-00000000000000004" }
+      storage_placement = { data_subnet_id = "subnet-00000000000000005", data_subnet_availability_zone = "ap-northeast-2a" }
     }
   }
 

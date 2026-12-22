@@ -129,6 +129,7 @@ Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_im
 - 삭제 계획도 data source를 읽으므로 검토된 릴리스 이미지, Storage 이미지, WAS 시크릿, 인증서처럼 조회 대상이 먼저 사라졌으면 삭제 계획이 실패할 수 있다.
 - bootstrap이 관리하는 상태 버킷과 잠금 테이블은 대상이 아니다.
 - push로 시작한 자동 릴리스 실행에서는 삭제를 거부한다.
+- 삭제가 `waiting for ECS Service ... (last state: 'DRAINING')` 시간 초과로 실패하고 ECS 컨테이너 인스턴스의 `agentConnected`가 `false`이면, app 서브넷의 NAT 경로가 서비스보다 먼저 지워져 에이전트가 태스크 정지를 보고하지 못하는 상태일 수 있다. 지금 구성은 서비스를 먼저 지우지만 이미 멈춘 삭제는 다시 실행해도 풀리지 않는다. 그 클러스터의 컨테이너 인스턴스를 강제로 등록 해제(`aws ecs deregister-container-instance --force`)한 뒤 삭제를 다시 실행한다. 이 복구 절차는 실제 AWS에서 검증하지 않았다.
 
 로컬에서 `python -B -m unittest discover -s scripts`로 AWS 연결 없이 배포 전 검사 로직을 실행한다.
 

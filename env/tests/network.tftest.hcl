@@ -40,9 +40,24 @@ run "network_with_shared_nat" {
       output.scale_out.availability_zone_id == "apne2-az2" &&
       output.scale_out.app_subnet_id == aws_subnet.app["apne2-az2"].id &&
       output.storage_placement.data_subnet_id == output.primary.data_subnet_id &&
-      output.storage_placement.data_subnet_availability_zone == output.primary.data_subnet_availability_zone
+      output.storage_placement.data_subnet_availability_zone == output.primary.data_subnet_availability_zone &&
+      output.app_placement.primary_subnet_id == output.primary.app_subnet_id &&
+      output.app_placement.scale_out_subnet_id == output.scale_out.app_subnet_id
     )
     error_message = "Baseline workloads must use the first AZ and app scale-out must target the second AZ."
+  }
+
+  # 의존과 삭제 순서는 테스트에서 값으로 드러나지 않아 출력의 depends_on을 소스에서 확인한다.
+  assert {
+    condition = alltrue([
+      for output_name, resources in {
+        app_placement     = ["aws_route.app_default", "aws_route_table_association.app"]
+        storage_placement = ["aws_route.data_default", "aws_route_table_association.data", "aws_vpc_security_group_ingress_rule.nat_app"]
+        } : toset(regexall("aws_[a-z_]+[.][a-z_]+", regex(
+          "(?s)\noutput \"${output_name}\" \\{.*?\n  depends_on = \\[(.*?)\\]\n\\}", file("${path.module}/outputs.tf")
+      )[0])) == toset(resources)
+    ])
+    error_message = "The placement outputs must wait for the routes and route table associations, so a destroy removes the ECS service and the hosts before their NAT path."
   }
 
   assert {
