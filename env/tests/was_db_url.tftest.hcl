@@ -33,9 +33,9 @@ variables {
 run "plan_release_with_managed_pgbouncer" {
   command = plan
   variables {
-    storage_ami_ids = {
-      postgres  = "ami-00000000000000001"
-      pgbouncer = "ami-00000000000000002"
+    storage_images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   }
   assert {
@@ -50,4 +50,12 @@ run "reject_invalid_db_name" {
     was_db_name = "trip-advisor"
   }
   expect_failures = [var.was_db_name]
+}
+
+run "reject_fractional_storage_boot_generation" {
+  command = plan
+  variables {
+    storage_boot_generation = 1.5
+  }
+  expect_failures = [var.storage_boot_generation]
 }

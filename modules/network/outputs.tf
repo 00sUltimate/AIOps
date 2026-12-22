@@ -39,6 +39,18 @@ output "primary" {
   }
 }
 
+# Storage 호스트는 첫 부팅에서 NAT로 패키지를 받으므로 data 경로와 NAT 규칙 뒤에 만든다.
+# primary에 depends_on을 걸면 이를 읽는 다른 모듈의 data source가 apply까지 미뤄지므로 따로 둔다.
+output "storage_placement" {
+  description = "Primary data subnet for the storage hosts, available once the data subnets route through the NAT instance"
+  value = {
+    data_subnet_id                = aws_subnet.data[local.primary_zone_id].id
+    data_subnet_availability_zone = aws_subnet.data[local.primary_zone_id].availability_zone
+  }
+
+  depends_on = [aws_route.data_default, aws_vpc_security_group_ingress_rule.nat_app]
+}
+
 output "scale_out" {
   description = "Secondary Availability Zone and private app subnet reserved for additional app instances"
   value = {

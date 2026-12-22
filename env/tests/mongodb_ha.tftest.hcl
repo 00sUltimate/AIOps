@@ -16,9 +16,9 @@ run "disabled_by_default" {
   variables {
     aws_account_id                = "123456789012"
     network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
-    storage_ami_ids = {
-      postgres  = "ami-00000000000000001"
-      pgbouncer = "ami-00000000000000002"
+    storage_images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
     app_image_tag                = null
     was_release                  = null

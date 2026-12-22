@@ -83,3 +83,17 @@ resource "aws_vpc_security_group_egress_rule" "app_web" {
   from_port         = tonumber(each.key)
   to_port           = tonumber(each.key)
 }
+
+# 데이터 호스트는 부팅 때 NAT를 거쳐 패키지 · 이미지 · AWS API를 받는다.
+resource "aws_vpc_security_group_egress_rule" "data_web" {
+  for_each = {
+    for rule in setproduct(["pgbouncer", "postgres"], local.web_ports) :
+    "${rule[0]}-${rule[1]}" => { workload = rule[0], port = tonumber(rule[1]) }
+  }
+
+  security_group_id = aws_security_group.this[each.value.workload].id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = each.value.port
+  to_port           = each.value.port
+}

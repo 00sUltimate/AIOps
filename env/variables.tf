@@ -53,13 +53,25 @@ variable "app_image_tag" {
   default     = null
 }
 
-variable "storage_ami_ids" {
+variable "storage_images" {
   type = object({
     postgres  = string
     pgbouncer = string
   })
-  description = "Prepared AMIs for the data hosts. Null skips data host and volume creation."
+  description = "ECR digests of tripadvisor/postgres and tripadvisor/pgbouncer. Null skips data host and volume creation."
   default     = null
+}
+
+variable "storage_boot_generation" {
+  type        = number
+  description = "Raise to replace both storage hosts after a failed boot. The PostgreSQL data volume is kept."
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.storage_boot_generation >= 0 && floor(var.storage_boot_generation) == var.storage_boot_generation
+    error_message = "storage_boot_generation must be a non-negative integer."
+  }
 }
 
 variable "postgres_data_volume_size_gib" {

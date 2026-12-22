@@ -38,7 +38,7 @@ WAS → 사설 NLB TCP 6432 ┬→ AZ A  PgBouncer → 로컬 HAProxy ─┐
 
 ## 설정 예시
 
-`env/terraform.tfvars`에 실제 값을 지정한다. 기존 `storage_ami_ids`는 변경하지 않는다.
+`env/terraform.tfvars`에 실제 값을 지정한다. 기존 `storage_images`는 변경하지 않는다.
 
 ```hcl
 postgres_ha = {

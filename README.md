@@ -66,15 +66,15 @@ VPC의 기본 주소 범위는 `10.42.0.0/16`이다. 두 가용 영역(AZ)에 �
 | --- | --- | --- | --- |
 | Public | `10.42.0.0/24` | `10.42.1.0/24` | Internet Gateway |
 | App private | `10.42.16.0/24` | `10.42.17.0/24` | 첫 번째 public 서브넷의 EC2 NAT |
-| Data private | `10.42.32.0/24` | `10.42.33.0/24` | VPC 내부 경로만 사용 |
+| Data private | `10.42.32.0/24` | `10.42.33.0/24` | 첫 번째 public 서브넷의 EC2 NAT (app과 같은 NAT) |
 
 `env/terraform.tfvars`에서 `network_vpc_cidr`에 다른 IPv4 `/16`을 지정할 수 있다. 기본 설정은 배포 리전의 일반 AZ ID를 정렬해 앞의 두 개를 사용한다. 처음 배포할 때 정해진 AZ 조합을 유지하려면 `network_availability_zone_ids`에 해당 ID 두 개를 기록한다.
 
 선택한 두 AZ 중 첫 번째는 기본 배치 구역(`primary`)이다. NAT와 앞으로 배포할 기본 EC2는 이 구역에 둔다. 두 번째는 확장 구역(`scale_out`)이다. Public, app, data 서브넷과 라우팅을 미리 준비하고 초기 EC2는 배치하지 않는다. 이후 AI가 앱 용량을 늘릴 때 두 번째 AZ의 app private 서브넷을 대상으로 연결한다.
 
-EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 두 app 서브넷의 외부 연결이 영향을 받는다.
+EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 다른 포트는 전달하지 않는다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 app · data 서브넷의 외부 연결이 영향을 받는다. data 서브넷에서 실제로 나가는 호스트는 80 · 443 egress가 열린 Storage(PgBouncer · PostgreSQL) EC2뿐이다.
 
-배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 인터넷 기본 경로가 없는지 확인한다.
+배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서의 연결은 확장 인스턴스를 처음 띄울 때 확인한다. data 서브넷의 라우팅 테이블에는 NAT 인스턴스로 가는 기본 경로가 있다.
 
 ## 공통 보안과 관리 접속
 
@@ -88,8 +88,9 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 | WAS → PostgreSQL (Flyway · Spring Batch 메타 직결) | `5432` |
 | PgBouncer → PostgreSQL | `5432` |
 | WAS → 외부 웹 | `80`, `443` |
+| PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
 
-`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 연결은 PgBouncer의 PostgreSQL 연결만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다. 데이터 서브넷은 VPC 내부 경로를 유지한다.
+`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
 `terraform -chdir=env output common`으로 보안 그룹 ID와 앱 EC2에 붙일 Instance Profile 이름을 확인할 수 있다. 이 프로필에 연결된 역할은 앱 EC2의 SSM Agent에 Systems Manager 관리 권한을 제공한다. 실제 Session Manager 접속에는 SSM Agent, AWS의 Systems Manager 엔드포인트까지 나가는 HTTPS 경로, 팀원의 세션 시작 권한이 필요하다. data private의 관리 접속은 데이터 계층을 구현할 때 정한다.
 
@@ -101,7 +102,7 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 
 `env/was-release.auto.tfvars.json`에 실제 WAS 커밋 태그와 이미지 다이제스트가 지정되어 있다. Terraform은 이 파일을 자동으로 읽으므로 `app_image_tag = null`이어도 ECS 배포를 계획한다. 서울 리전의 기존 `tripadvisor/was-api` 저장소에서 다이제스트가 일치하는지 확인한다. 전체 계획과 [첫 배포 및 HTTPS 전환 절차](docs/deployment.md#was-릴리스)를 먼저 확인한다.
 
-1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키만 읽는다. 기본은 5개이고, `storage_ami_ids`를 지정하면 `DB_URL`은 PgBouncer 사설 주소로 자동 설정되어 시크릿에서는 나머지 4개만 읽고, 시크릿 키가 아닌 `DB_DIRECT_URL`(PostgreSQL 직결 주소)도 자동으로 받는다.
+1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키만 읽는다. 기본은 5개이고, `storage_images`를 지정하면 `DB_URL`은 PgBouncer 사설 주소로 자동 설정되어 시크릿에서는 나머지 4개만 읽고, 시크릿 키가 아닌 `DB_DIRECT_URL`(PostgreSQL 직결 주소)도 자동으로 받는다.
 2. 검토된 WAS 릴리스는 기본적으로 Route 53의 `jihodoo.shop` A 별칭을 ALB에 연결하고 HTTPS 443 리스너를 만든다. 배포 계정에 서울 ACM 발급 인증서와 퍼블릭 호스팅 영역이 있는지 확인하고 수동 계획을 검토한다. HTTP는 `GET /healthz`를 유지하고 그 외 요청을 HTTPS로 보낸다.
 3. 인증서가 검증 중이면 `was_https_enabled = false`를 명시해 ALB의 HTTP 상태 점검만 허용한다. 발급 후 이 설정을 제거하거나 `true`로 변경한다. `was_release = null`인 실습 환경에서는 기본적으로 DNS를 생성하지 않는다.
 
@@ -136,21 +137,30 @@ AWS에서 처음 적용할 때는 ECS 서비스에 필요한 서비스 연결 �
 
 ## PostgreSQL 배치 기반
 
-`storage`는 기본 AZ의 Data private 서브넷에 PostgreSQL과 PgBouncer용 EC2를 한 대씩 배치한다. 기존 Common 보안 그룹으로 `WAS → PgBouncer:6432 → PostgreSQL:5432`와 WAS의 PostgreSQL 직결 `5432`에 필요한 트래픽을 허용한다. 데이터 서브넷의 인터넷 기본 경로와 관리 접속은 보류한다.
+`storage`는 기본 AZ의 Data private 서브넷에 PostgreSQL과 PgBouncer용 EC2를 한 대씩 배치한다. 기존 Common 보안 그룹으로 `WAS → PgBouncer:6432 → PostgreSQL:5432`와 WAS의 PostgreSQL 직결 `5432`에 필요한 트래픽을 허용한다. 두 EC2는 표준 Amazon Linux 2023으로 시작해 부팅 때 Docker를 설치하고, ECR의 `tripadvisor/postgres` · `tripadvisor/pgbouncer` 이미지(DockerSource 저장소에서 빌드)를 다이제스트로 받아 systemd 서비스로 실행한다. 패키지 · 이미지 · AWS API 호출은 app 서브넷과 같은 NAT 인스턴스(80 · 443)를 거친다. 관리 접속은 보류한다.
 
-기본값인 `storage_ami_ids = null`에서는 Storage 리소스를 만들지 않는다. 배포할 때는 프로젝트 AWS 계정과 리전에서 사용할 수 있고, 각 프로그램이 미리 설치된 Linux x86_64 AMI 두 개를 `env/terraform.tfvars`에 입력한다. 아래 AMI ID는 형식을 보여주는 예시다.
+기본값인 `storage_images = null`에서는 Storage 리소스를 만들지 않는다. 배포할 때는 두 이미지를 서울 리전 ECR에 게시한 뒤 다이제스트를 `env/terraform.tfvars`에 입력한다. 아래 다이제스트는 형식을 보여주는 예시다. plan은 두 다이제스트가 ECR에 있는지 조회하고, 없으면 실패한다.
 
 ```hcl
-storage_ami_ids = {
-  postgres  = "ami-00000000000000001"
-  pgbouncer = "ami-00000000000000002"
+storage_images = {
+  postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 }
 postgres_data_volume_size_gib = 20
 ```
 
-PostgreSQL용 암호화 EBS는 데이터 EC2와 별개로 관리한다. 같은 AZ에 데이터 볼륨을 만들고 PostgreSQL EC2에만 연결한다. Terraform은 볼륨 삭제나 교체를 막도록 설정되어 있으므로 첫 적용 후 `storage_ami_ids`를 `null`로 되돌리는 계획도 차단된다. 데이터 계층을 제거하거나 다른 AZ로 옮길 때는 먼저 스냅샷과 데이터 보존 방식을 정한다.
+- **DB 계정**: 두 EC2가 부팅할 때마다 `was_secret_name` 시크릿(기본 `aiops/was`)의 `DB_USERNAME` · `DB_PASSWORD`를 읽어 앱 계정으로 쓴다. Terraform은 시크릿 ARN만 다루고 값은 user data · 상태 · 로그에 남지 않는다. 이미지가 요구하는 나머지 계정(`postgres` 관리자, `replicator`, `pgmonitor`, PgBouncer `pgstats`)의 비밀번호는 호스트에서 무작위로 만든다. `DB_USERNAME`이 이 네 이름과 같으면 부팅이 실패한다. DB 이름은 `was_db_name`이다.
+- **DB 비밀번호 변경 주의**: 앱 계정과 DB는 데이터 볼륨의 첫 초기화 때만 만들어진다. 그 뒤 시크릿의 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남고, PgBouncer는 다음 재시작부터 새 비밀번호로 접속해 인증이 깨진다. 비밀번호를 바꾸려면 PostgreSQL 계정도 같은 값으로 바꿔야 한다.
+- **데이터 볼륨**: PostgreSQL용 암호화 EBS는 EC2와 별개로 관리하고 같은 AZ의 PostgreSQL EC2에만 연결한다. 부팅 스크립트는 파일시스템이 없을 때만 만들고 `/srv/postgres/pgdata`를 PGDATA로 쓴다. 볼륨이 마운트되지 않으면 컨테이너를 시작하지 않는다. 볼륨을 삭제하거나 교체하면 AWS가 마지막 스냅샷을 남긴다(`final_snapshot`). 스냅샷은 자동으로 지워지지 않으므로 필요 없으면 직접 정리한다.
+- **준비 게이트**: 각 EC2는 단계별 실패와 완료를 시리얼 콘솔에 `AIOPS-STORAGE <역할> FAIL <단계>` · `READY` 줄로 남긴다. apply는 호스트별 게이트로 각 EC2가 `READY`를 남길 때까지 최대 15분 기다리고(교체된 호스트만 다시 기다린다), 실패 줄이나 시간 초과면 단계 이름과 함께 실패한다. PostgreSQL은 앱 계정으로 자기 사설 IP에 `SELECT 1`이 되어야, PgBouncer는 6432를 수신해야 준비된 것으로 본다. WAS 작업 정의와 서비스는 이 게이트 뒤에 만들어진다. 부팅 로그는 EC2의 `/var/log/aiops-storage.log`에 있다.
+- **AMI와 교체**: 처음 만들 때의 최신 AL2023을 쓰고 이후 AMI 갱신은 무시한다(DB 호스트가 교체되지 않게). user data가 바뀌면 EC2가 교체되고 데이터는 볼륨에 남는다.
+  - 두 호스트가 함께 교체되는 변경: 부팅 템플릿(`modules/storage/bootstrap.sh.tftpl`) · `credentials.py` 수정, `region` · `was_secret_name` · `was_db_name` 변경, `storage_boot_generation` 증가, PostgreSQL 이미지 다이제스트 변경(PostgreSQL이 교체되면 PgBouncer도 새 주소를 받아 교체된다).
+  - PgBouncer만 교체되는 변경: PgBouncer 이미지 다이제스트 변경.
+- **부팅 실패 뒤 복구**: 부팅 스크립트는 인스턴스마다 한 번만 돈다. 일시 오류는 스크립트가 몇 번 다시 시도하지만, 그래도 `FAIL` 줄이 남으면 같은 인스턴스로는 다음 apply도 실패한다. 원인을 고친 뒤 `storage_boot_generation`을 1 올려 다시 적용하면 두 호스트가 새로 만들어지고 데이터 볼륨은 유지된다.
+- **삭제 뒤 다시 올리기**: destroy가 남긴 스냅샷은 다음 적용에서 복원하지 않는다. 다시 올리면 새 빈 볼륨으로 시작해 앱 계정과 DB를 처음부터 만든다. 데이터가 필요하면 스냅샷에서 직접 복원해야 한다.
+- **선행 조건**: 두 이미지의 ECR 게시, 배포 계정 정책에 새 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, 준비 게이트의 `ec2:GetConsoleOutput`. 자세한 것은 [배포 문서](docs/deployment.md#storage-선행-조건).
 
-배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 PgBouncer 주소를 `DB_URL`로, PostgreSQL 주소를 `DB_DIRECT_URL`로 자동으로 받는다. AMI 제작, 파일시스템 마운트 및 PostgreSQL 데이터 경로 설정, 관리자 접속, DB 계정 초기화, PgBouncer 설정과 SQL 쓰기·읽기 검증은 실제 연동 단계에서 진행한다.
+배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 PgBouncer 주소를 `DB_URL`로, PostgreSQL 주소를 `DB_DIRECT_URL`로 자동으로 받는다. 고가용성 · 백업 일정 · 모니터링은 이 구성에 포함하지 않는다.
 
 ## GitHub Actions 배포 준비
 

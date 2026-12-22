@@ -38,9 +38,15 @@ run "common_security" {
         for port, rule in aws_vpc_security_group_egress_rule.app_web :
         rule.security_group_id == output.security_group_ids.app && rule.cidr_ipv4 == "0.0.0.0/0" &&
         rule.ip_protocol == "tcp" && rule.from_port == tonumber(port) && rule.to_port == tonumber(port)
+      ]) &&
+      toset(keys(aws_vpc_security_group_egress_rule.data_web)) == toset(["pgbouncer-80", "pgbouncer-443", "postgres-80", "postgres-443"]) &&
+      alltrue([
+        for name, rule in aws_vpc_security_group_egress_rule.data_web :
+        rule.security_group_id == output.security_group_ids[split("-", name)[0]] && rule.cidr_ipv4 == "0.0.0.0/0" &&
+        rule.ip_protocol == "tcp" && rule.from_port == tonumber(split("-", name)[1]) && rule.to_port == rule.from_port
       ])
     )
-    error_message = "Public IPv4 rules must be limited to ALB ingress and app web egress on TCP 80 and 443."
+    error_message = "Public IPv4 rules must be limited to ALB ingress and app and data host web egress on TCP 80 and 443."
   }
 
   assert {
@@ -63,7 +69,7 @@ run "common_security" {
         rule.to_port == aws_vpc_security_group_ingress_rule.internal[name].to_port
       ])
     )
-    error_message = "Internal connections must be authorized on both endpoints, with app-to-PostgreSQL only on 5432 and no data-to-internet rule."
+    error_message = "Internal connections must be authorized on both endpoints, with app-to-PostgreSQL only on 5432."
   }
 
   assert {
