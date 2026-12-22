@@ -5,7 +5,7 @@
 ## 구조
 
 ```
-bootstrap/            state 용 S3 버킷 + DynamoDB lock 테이블 (로컬 state, 최초 1회)
+bootstrap/            state 용 S3 버킷 + DynamoDB lock 테이블 (자기 state 도 그 버킷에, Actions 수동 실행)
 env/                  배포 시 실행하는 루트 모듈 + 배포 값 예시 (backend.hcl · tfvars)
                       환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
 modules/common        공용 Security Group · IAM role/policy
@@ -28,21 +28,9 @@ MongoDB 모의 환경은 [Replica Set 구성과 볼륨 복구](modules/mongodb_h
 
 Terraform 버전은 `.terraform-version` 을 따른다.
 
-1. Bootstrap은 프로젝트 AWS 계정에 처음 배포할 때 오너가 배포 권한이 있는 CLI 프로필로 실행한다. AWS 콘솔에 초대한 팀원은 각자의 로그인으로 같은 프로젝트 계정에 접근한다. CLI 프로필이 프로젝트 계정으로 연결되는지는 `aws sts get-caller-identity`의 `Account` 값으로 확인할 수 있다.
+1. Bootstrap은 GitHub Actions의 **Bootstrap state** 워크플로를 main에서 수동으로 실행해 배포한다. 처음에는 `apply`를 끄고 계획을 확인한 다음 `apply`를 켜고 다시 실행한다. 워크플로가 리소스를 만든 뒤 bootstrap 자신의 상태를 새 버킷의 `bootstrap/terraform.tfstate`로 옮기므로 로컬 상태 파일을 따로 보관하지 않는다. 필요한 GitHub 설정, 키 권한, 실패 시 복구는 [Bootstrap 실행](docs/bootstrap.md)을 따른다.
 
-   아래 명령은 저장소 루트의 PowerShell에서 실행한다. `bootstrap/terraform.tfvars`에 실제 버킷 이름을 적고 `plan` 결과를 확인한 다음 `apply`를 실행한다.
-
-   ```powershell
-   Copy-Item bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
-   terraform -chdir=bootstrap init
-   terraform -chdir=bootstrap plan -out=bootstrap.tfplan
-   terraform -chdir=bootstrap apply bootstrap.tfplan
-   terraform -chdir=bootstrap output
-   ```
-
-   예시의 `aiops-tfstate-change-me`를 팀에서 정한 고유한 이름으로 바꾼다. 출력된 `state_bucket_name`, `lock_table_name`, `state_region`은 다음 단계의 `backend.hcl`에 각각 `bucket`, `dynamodb_table`, `region`으로 옮긴다.
-
-   오너가 `bootstrap/terraform.tfstate`를 접근이 제한된 팀 백업 위치에 보관한다. 이 파일에는 상태 저장소 자체의 리소스 정보가 들어 있다. 이후 bootstrap을 수정할 때도 같은 상태 파일을 사용한다. 팀원 두 명은 `env/`에서 오너가 만든 공유 backend를 사용한다. `env/`를 처음 연결할 때는 각 CLI 프로필의 S3와 DynamoDB 접근 권한을 확인한다.
+   버킷, 테이블, 계정은 저장소 Variables `STATE_BUCKET`, `LOCK_TABLE`, `PROJECT_ACCOUNT`에서 읽는다. 다음 단계의 `backend.hcl`에는 같은 값을 각각 `bucket`, `dynamodb_table`, `allowed_account_ids`로 옮기고 `region`은 `ap-northeast-2`로 둔다. 팀원 두 명은 `env/`에서 이 공유 backend를 사용한다. `env/`를 처음 연결할 때는 각 CLI 프로필의 S3와 DynamoDB 접근 권한을 확인한다.
 
 2. 루트 모듈 (`env/`)은 팀의 실제 인프라를 배포하는 진입점이다. 두 팀원은 각자 AWS CLI 프로필을 사용하고 동일한 프로젝트 계정과 상태 경로를 사용한다. 저장소 루트의 PowerShell에서 아래처럼 준비한다. `aiops-profile`은 각자 설정한 CLI 프로필 이름으로 바꾼다.
 
@@ -55,7 +43,7 @@ Terraform 버전은 `.terraform-version` 을 따른다.
 
    | 파일 | 설정할 값 |
    | --- | --- |
-   | `env/backend.hcl` | Bootstrap 출력으로 `bucket`, `dynamodb_table`, `region`을 채운다. `allowed_account_ids`에 위 명령으로 확인한 프로젝트 계정 ID를 문자열로 넣는다. `env/backend.tf`의 `key`는 버킷 안의 공용 상태 경로다. |
+   | `env/backend.hcl` | 저장소 Variables `STATE_BUCKET`, `LOCK_TABLE`을 `bucket`, `dynamodb_table`에 옮기고 `region`은 `ap-northeast-2`로 둔다. `allowed_account_ids`에 위 명령으로 확인한 프로젝트 계정 ID(`PROJECT_ACCOUNT`와 같은 값)를 문자열로 넣는다. `env/backend.tf`의 `key`는 버킷 안의 공용 상태 경로다. |
    | `env/terraform.tfvars` | 같은 프로젝트 계정 ID를 `aws_account_id`에 넣는다. `region`은 리소스를 배포할 리전이고 `name`, `tags`는 리소스 이름과 분류에 쓰인다. |
 
    S3 backend는 `init`에서, AWS Provider는 리소스를 관리할 때 각각 로그인한 AWS 계정을 검사한다. `backend.hcl`에서 계정 ID를 지정하고 `terraform.tfvars`에도 같은 값을 적는 이유는 두 설정을 Terraform이 별도로 읽기 때문이다. 두 사람의 프로필 이름은 서로 달라도 된다.
