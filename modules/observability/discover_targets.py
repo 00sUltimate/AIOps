@@ -36,18 +36,20 @@ def write_targets(directory: str, name: str, groups: list) -> None:
     os.replace(temporary, path)
 
 
-def host_groups(instance: dict) -> list:
-    """Return (exporter, target group) pairs, or raise ValueError when the instance is not usable."""
+def host_groups(instance: dict, errors: list) -> list:
+    """Return (exporter, target group) pairs. Unusable tags are left out and described in errors."""
     tags = {tag["Key"]: tag["Value"] for tag in instance["Tags"]}
     role, address = tags["MetricsRole"], instance.get("PrivateIpAddress")
     entries = tags.get("MetricsTargets", "").split()
     if not (role and address and entries):
-        raise ValueError("MetricsRole, MetricsTargets and a private address are required")
+        errors.append(f"{instance['InstanceId']}: MetricsRole, MetricsTargets and a private address are required")
+        return []
     groups = []
     for entry in entries:
         match = re.fullmatch(r"([a-z]+):([0-9]{1,5})", entry)
         if not match or match[1] not in EXPORTER_TARGETS:
-            raise ValueError(f"bad MetricsTargets entry {entry!r}")
+            errors.append(f"{instance['InstanceId']}: bad MetricsTargets entry {entry!r}")
+            continue
         name, port = match.groups()
         labels = {"target": f"node:{role}", "role": role} if name == "node" else {"target": EXPORTER_TARGETS[name]}
         groups.append((name, {"targets": [f"{address}:{port}"], "labels": labels}))
@@ -63,20 +65,15 @@ def discover_hosts(directory: str, vpc_id: str) -> None:
         "Name=instance-state-name,Values=running,stopping,stopped",
     )
     files = {name: [] for name in EXPORTER_TARGETS}
-    skipped = []
+    errors = []
     for reservation in response["Reservations"]:
         for instance in reservation["Instances"]:
-            try:
-                groups = host_groups(instance)
-            except ValueError as error:
-                skipped.append(f"{instance['InstanceId']}: {error}")
-                continue
-            for name, group in groups:
+            for name, group in host_groups(instance, errors):
                 files[name].append(group)
     for name, groups in files.items():
         write_targets(directory, name, groups)
-    if skipped:
-        raise ValueError(f"Skipped instances: {'; '.join(skipped)}")
+    if errors:
+        raise ValueError(f"Skipped targets: {'; '.join(errors)}")
 
 
 def discover_was(directory: str, cluster: str = "", service: str = "") -> None:

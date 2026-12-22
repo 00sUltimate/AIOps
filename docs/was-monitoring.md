@@ -14,13 +14,14 @@ EC2의 systemd timer `aiops-discover-targets`가 1분마다 AWS에서 대상을 
 
 | 파일 | 대상 | 포트 | `target` 라벨 |
 | --- | --- | --- | --- |
-| `node.yml` | 태그가 있는 모든 EC2 (`role` 라벨도 붙는다) | 9100 | `node:<역할>` |
+| `node.yml` | `MetricsTargets` 태그에 `node`가 있는 EC2 (`role` 라벨도 붙는다) | 9100 | `node:<역할>` |
 | `postgres.yml` · `pgbouncer.yml` · `redis.yml` · `mongodb.yml` | 태그에 그 수집기가 있는 EC2 | 9187 · 9127 · 9121 · 9216 | `<이름>:main` |
 | `nginx.yml` | 같음 | 9113 | `nginx:db-proxy` |
 | `was.yml` | WAS ECS 서비스의 실행 중인 태스크 | 8081 | `ecs:was-api` |
 
 - EC2는 이 배포의 VPC 안에서 [수집 대상 태그](../README.md#지표-수집기와-수집-대상-태그)로 찾는다. 멈춘 EC2도 대상에 남아 `up == 0`으로 보인다. 수집기를 켜지 않은 종류는 대상이 비어 `TargetsAbsent` 알림이 발화 상태로 남는다.
-- AWS 조회가 실패하면 그 조회가 만드는 파일은 직전 내용을 유지하고 서비스가 실패로 끝난다. EC2와 ECS 조회는 서로 영향을 주지 않는다. 태그 형식이 틀린 EC2는 그 EC2만 빠지고 역시 실패로 남는다. 이 실패를 알리는 알림은 없으므로 대상이 이상하면 `sudo journalctl -u aiops-discover-targets`를 본다.
+- AWS 조회가 실패하면 그 조회가 만드는 파일은 직전 내용을 유지하고 서비스가 실패로 끝난다. EC2와 ECS 조회는 서로 영향을 주지 않는다. `MetricsTargets`에 틀린 항목이 있으면 그 항목만 빠지고 역시 실패로 남는다. 이 실패를 알리는 알림은 없으므로 대상이 이상하면 `sudo journalctl -u aiops-discover-targets`를 본다.
+- 모니터링 EC2는 WAS 배포를 기다리지 않고 만들어진다. WAS의 ECS 서비스가 아직 없으면 `list-tasks`가 실패해 `was.yml`이 갱신되지 않고 `aiops-discover-targets.service`가 실패로 남는다. 서비스가 생기면 다음 실행부터 저절로 풀리며, `systemctl status aiops-discover-targets.service`로 확인한다.
 
 ## 켜기
 

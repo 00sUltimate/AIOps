@@ -89,12 +89,18 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | WAS → PostgreSQL (Flyway · Spring Batch 메타 직결) | `5432` |
 | PgBouncer → PostgreSQL | `5432` |
 | WAS → Redis (`redis_image_digest` 지정 시) | `6379` |
+| 모니터링 → WAS (`observability_images` 지정 시, 아래 행도 같다) | `8081` |
+| 모니터링 → PostgreSQL | `9100`, `9187` |
+| 모니터링 → PgBouncer | `9100`, `9127` |
+| 모니터링 → Redis (Redis도 켰을 때) | `9100`, `9121` |
+| 모니터링 → Nginx (Nginx도 켰을 때) | `9100`, `9113` |
+| 모니터링 → MongoDB (MongoDB도 켰을 때) | `9100`, `9216` |
 | WAS → 외부 웹 | `80`, `443` |
 | PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
 
 `nginx_image_digest`를 지정하면 `WAS → Nginx`와 `Nginx → PgBouncer · PostgreSQL · Redis`가 같은 포트(`6432` · `5432` · `6379`)로 추가된다. WAS에서 세 호스트로 직접 가는 규칙은 `nginx_exclusive = true`일 때 없어진다. [Nginx 절](#nginx-데이터-계층의-유일한-입구) 참고.
 
-`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기지만 아직 어떤 연결도 받지 않는다.
+`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기고, 모니터링을 켰을 때 모니터링 EC2에서 오는 지표 포트만 받는다.
 
 `app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결과 위 Nginx의 세 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
@@ -162,7 +168,7 @@ postgres_data_volume_size_gib = 20
 
 - **DB 계정**: 두 EC2가 부팅할 때마다 `was_secret_name` 시크릿(기본 `aiops/was`)의 `DB_USERNAME` · `DB_PASSWORD`를 읽어 앱 계정으로 쓴다. Terraform은 시크릿 ARN만 다루고 값은 user data · 상태 · 로그에 남지 않는다. 이미지가 요구하는 나머지 계정 중 `postgres` 관리자와 PgBouncer `pgstats`의 비밀번호는 호스트에서 무작위로 만든다. `DB_USERNAME`이 이 둘이나 아래 `replicator` · `pgmonitor`와 같으면 부팅이 실패한다. DB 이름은 `was_db_name`이다.
 - **복제 · 모니터 계정**: PostgreSQL EC2는 데이터 계층 시크릿(`data_secret_name`, 기본 `aiops/data`)의 `PG_REPLICATION_PASSWORD`를 `replicator`, `PG_MONITOR_PASSWORD`를 `pgmonitor`의 비밀번호로 쓴다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝난다. DB 컨테이너가 시작될 때마다 `aiops-postgres-accounts` 서비스가 두 계정의 비밀번호를 시크릿 값으로 맞추므로 이미 초기화된 볼륨에도 반영된다. 실패하면 부팅은 `FAIL accounts`로 끝나고, 재부팅 뒤의 실패는 이 서비스가 계속 재시도하며 journal에 남긴다. 시크릿 값을 바꾸면 DB 컨테이너가 다음에 시작될 때(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 반영되므로, 시크릿만 먼저 바꿔 두면 예고 없는 DB 재시작 때 비밀번호가 바뀌어 옛 값을 쓰는 복제본 · 원격 수집기의 인증이 깨질 수 있다.
-- **지표 수집기**: `storage_exporter_images`에 다이제스트를 넣은 수집기만 뜬다. 두 호스트의 node(9100), PostgreSQL 호스트의 postgres(9187), PgBouncer 호스트의 pgbouncer(9127)이고 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지다. 준비 게이트 뒤에 별도 systemd 서비스로 시작하므로 수집기의 pull · 기동 실패는 `READY`를 막지 않고 30초마다 재시도한다. postgres · pgbouncer 수집기는 본체 서비스와 함께 멈추고 다시 시작한다. 수집기 포트를 여는 보안 그룹 규칙은 아직 없어 호스트 밖에서는 닿지 않는다. 켠 수집기는 EC2 태그에도 적힌다([지표 수집기와 수집 대상 태그](#지표-수집기와-수집-대상-태그)).
+- **지표 수집기**: `storage_exporter_images`에 다이제스트를 넣은 수집기만 뜬다. 두 호스트의 node(9100), PostgreSQL 호스트의 postgres(9187), PgBouncer 호스트의 pgbouncer(9127)이고 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지다. 준비 게이트 뒤에 별도 systemd 서비스로 시작하므로 수집기의 pull · 기동 실패는 `READY`를 막지 않고 30초마다 재시도한다. postgres · pgbouncer 수집기는 본체 서비스와 함께 멈추고 다시 시작한다. 수집기 포트는 모니터링을 켰을 때 모니터링 EC2에서만 닿는다. 켠 수집기는 EC2 태그에도 적힌다([지표 수집기와 수집 대상 태그](#지표-수집기와-수집-대상-태그)).
 - **DB 비밀번호 변경 주의**: 앱 계정과 DB는 데이터 볼륨의 첫 초기화 때만 만들어진다. 그 뒤 시크릿의 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남고, PgBouncer는 다음 재시작부터 새 비밀번호로 접속해 인증이 깨진다. 비밀번호를 바꾸려면 PostgreSQL 계정도 같은 값으로 바꿔야 한다.
 - **데이터 볼륨**: PostgreSQL용 암호화 EBS는 EC2와 별개로 관리하고 같은 AZ의 PostgreSQL EC2에만 연결한다. 부팅 스크립트는 파일시스템이 없을 때만 만들고 `/srv/postgres/pgdata`를 PGDATA로 쓴다. 볼륨이 마운트되지 않으면 컨테이너를 시작하지 않는다. 볼륨을 삭제하거나 교체하면 AWS가 마지막 스냅샷을 남긴다(`final_snapshot`). 스냅샷은 자동으로 지워지지 않으므로 필요 없으면 직접 정리한다.
 - **준비 게이트**: 각 EC2는 단계별 실패와 완료를 시리얼 콘솔에 `AIOPS-STORAGE <역할> FAIL <단계>` · `READY` 줄로 남긴다. apply는 호스트별 게이트로 각 EC2가 `READY`를 남길 때까지 최대 15분 기다리고(교체된 호스트만 다시 기다린다), 실패 줄이나 시간 초과면 단계 이름과 함께 실패한다. PostgreSQL은 앱 계정으로 자기 사설 IP에 `SELECT 1`이 되고 복제 · 모니터 계정의 비밀번호가 반영되어야, PgBouncer는 6432를 수신해야 준비된 것으로 본다. WAS 작업 정의와 서비스는 이 게이트 뒤에 만들어진다. 부팅 로그는 EC2의 `/var/log/aiops-storage.log`에 있다.
@@ -188,7 +194,7 @@ redis_boot_generation = 0
 ```
 
 - **비밀번호**: Redis EC2는 `data_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
-- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 부팅용 80 · 443 egress만 연다.
+- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 모니터링을 켜면 모니터링 EC2에서 오는 `9100` · `9121`도 받는다. 밖으로는 부팅용 80 · 443 egress만 연다.
 - **준비 확인**: 컨테이너 안에서 비밀번호로 인증한 `redis-cli ping`이 `PONG`을 돌려줘야 준비된 것으로 본다. WAS 작업 정의는 이 게이트 뒤에 만들어진다.
 - **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다. 교체되는 동안(옛 EC2 삭제 → 새 EC2 준비 → WAS 작업 정의 갱신) WAS는 사라진 주소를 가리켜 캐시 조회가 실패하고 DB로 조회한다.
 - **선행 조건**: `tripadvisor/redis` 이미지 게시, 두 시크릿의 `REDIS_PASSWORD`, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#redis-선행-조건).
@@ -211,7 +217,7 @@ nginx_boot_generation = 0
 | `5432` | PostgreSQL | `DB_DIRECT_URL` |
 | `6379` | Redis | `REDIS_HOST` · `REDIS_PORT` |
 
-- **보안 그룹**: Nginx는 WAS에서 오는 위 세 포트만 받는다. 이미지의 상태 포트 `8081`은 호스트에서 수신하지만 여는 규칙이 없어 밖에서 닿지 않는다. WAS에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙은 `nginx_exclusive = true`로 따로 적용할 때 없어진다.
+- **보안 그룹**: Nginx는 WAS에서 오는 위 세 포트와, 모니터링을 켰을 때 모니터링 EC2에서 오는 `9100` · `9113`만 받는다. 이미지의 상태 포트 `8081`은 호스트에서 수신하지만 여는 규칙이 없어 밖에서 닿지 않는다. WAS에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙은 `nginx_exclusive = true`로 따로 적용할 때 없어진다.
 - **준비 확인**: 세 포트를 수신하는지만 본다. DB가 잠깐 내려가 있어도 Nginx는 뜨지만, 업스트림 주소나 보안 그룹이 틀려도 `READY`가 된다. DB 경로의 오류는 WAS 태스크가 안정되지 않는 것으로 드러난다. Redis 경로의 오류는 드러나지 않는다. 앱이 Redis 실패를 무시하고 DB로 조회하므로 `/healthz`는 200이다. 그래서 전환 때 앱 로그로 따로 확인한다.
 - **단일 장애점과 교체**: Nginx가 멈추면 WAS는 DB와 Redis를 모두 잃는다. PgBouncer · PostgreSQL · Redis 중 하나만 교체돼도 업스트림 주소가 바뀌어 Nginx가, 이어서 WAS 태스크가 교체된다. 옛 Nginx를 먼저 지우므로 새 Nginx가 준비되고 WAS가 새 주소로 옮겨갈 때까지 중단된다. 즉 Nginx를 켠 뒤에는 Redis 교체도 캐시만의 문제가 아니라 DB 중단이 된다.
 - **전환**: 다이제스트 지정과 `nginx_exclusive = true`를 두 번으로 나눠 적용한다. WAS 배포가 롤백되면 옛 태스크가 직접 주소를 쓰기 때문이다. 순서와 선행 조건은 [배포 문서](docs/deployment.md#nginx-전환).

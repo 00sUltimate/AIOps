@@ -45,8 +45,8 @@ class FakeAws:
         if operation in self.fail:
             raise subprocess.CalledProcessError(254, command)
         if operation == "describe-instances":
-            # 인스턴스마다 다른 예약에 담겨 온다.
-            body = {"Reservations": [{"Instances": [entry]} for entry in self.instances]}
+            # 한 예약에 인스턴스가 여럿일 수도, 예약이 여럿일 수도 있다.
+            body = {"Reservations": [{"Instances": self.instances[:2]}, {"Instances": self.instances[2:]}]}
         elif operation == "list-tasks":
             body = {"taskArns": [f"arn:task/{index}" for index in range(len(self.tasks))]}
         else:
@@ -132,15 +132,24 @@ class DiscoverTargetsTests(unittest.TestCase):
         self.assertEqual([call[1] for call in fake.calls], ["ec2"])
         self.assertEqual(self.read("was"), [])
 
-    def test_skips_only_the_malformed_instance_and_reports_it(self):
-        for targets in [None, "", " ", "node", "node:", "node:x", "node:9100,redis:9121", "node:9100 other:1"]:
-            with self.subTest(targets=targets):
-                fake = FakeAws([instance("redis", targets), instance("nginx", "node:9100", "10.42.32.13")], [task("10.42.16.20")])
+    def test_skips_only_the_unusable_instance_and_reports_it(self):
+        cases = [(targets, "10.42.32.10") for targets in [None, "", " ", "node", "node:", "node:x", "node:9100,redis:9121"]]
+        for targets, address in [*cases, ("node:9100 redis:9121", None)]:
+            with self.subTest(targets=targets, address=address):
+                fake = FakeAws([instance("redis", targets, address), instance("nginx", "node:9100", "10.42.32.13")], [task("10.42.16.20")])
                 self.assertEqual(self.run_main(fake), 1)
                 self.assertIn("i-redis", self.stderr.getvalue())
                 self.assertEqual([group["labels"]["role"] for group in self.read("node")], ["nginx"])
                 self.assertEqual(self.read("redis"), [])
                 self.assertEqual(len(self.read("was")), 1)
+
+    def test_a_bad_entry_leaves_the_other_targets_of_the_host(self):
+        for entry in ["other:1", "redis:x"]:
+            with self.subTest(entry=entry):
+                self.assertEqual(self.run_main(FakeAws([instance("redis", f"{entry} node:9100")])), 1)
+                self.assertIn(f"i-redis: bad MetricsTargets entry '{entry}'", self.stderr.getvalue())
+                self.assertEqual([group["targets"] for group in self.read("node")], [["10.42.32.10:9100"]])
+                self.assertEqual(self.read("redis"), [])
 
     def test_ec2_failure_keeps_host_files_and_still_updates_the_was(self):
         self.keep_old_files()
@@ -187,6 +196,7 @@ class DiscoverTargetsTests(unittest.TestCase):
         replaced = []
 
         def replace(source, target):
+            self.assertNotEqual(source, target)
             replaced.append((os.path.dirname(source), os.stat(source).st_mode & 0o777))
             os.rename(source, target)
 

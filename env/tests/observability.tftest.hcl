@@ -192,7 +192,7 @@ run "host_without_webhook" {
       strcontains(aws_instance.monitoring[0].user_data, "\nExecStart=/usr/bin/python3 /opt/aiops-monitoring/discover_targets.py /etc/monitoring/targets vpc-0123456789abcdef0\n") &&
       strcontains(aws_instance.monitoring[0].user_data, "\nType=oneshot\nEnvironment=AWS_DEFAULT_REGION=ap-northeast-2\n") &&
       strcontains(aws_instance.monitoring[0].user_data, "/etc/systemd/system/aiops-discover-targets.timer <<'UNIT'\n") &&
-      strcontains(aws_instance.monitoring[0].user_data, "\nOnCalendar=minutely\nAccuracySec=1s\n") &&
+      strcontains(aws_instance.monitoring[0].user_data, "\nOnCalendar=minutely\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n") &&
       length(regexall("(?m)^systemctl enable --now .* aiops-discover-targets\\.timer$", aws_instance.monitoring[0].user_data)) == 1
     )
     error_message = "The host must carry the discovery script and run it every minute, limited to its VPC."
@@ -459,7 +459,7 @@ run "env_attaches_the_shared_security_group" {
   }
 
   assert {
-    condition     = module.observability.discovery == { vpc_id = "vpc-0123456789abcdef0", was_service = { cluster = "aiops-was", service = "aiops-was" } }
+    condition     = module.observability.discovery == { vpc_id = "vpc-0123456789abcdef0", was_service = { cluster = output.compute.cluster_name, service = output.compute.service_name } }
     error_message = "Discovery must be limited to the VPC of this deployment and look at the ECS cluster and service of the WAS."
   }
 }
@@ -473,8 +473,8 @@ run "env_wiring" {
     }
     alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
     alertmanager_webhook_secret = { name = "aiops/core", key = "WEBHOOK_TOKEN" }
-    # 탐색 입력이 compute 모듈에 의존한다. 모듈이 만드는 저장소는 prevent_destroy라 테스트가 정리하지 못한다.
-    existing_ecr_repository_name = "tripadvisor/was-api"
+    # 모니터링이 ECS 서비스에 다시 의존하면 prevent_destroy인 WAS 저장소까지 적용돼 이 파일이 정리 단계에서 실패한다.
+    existing_ecr_repository_name = null
   }
 
   # 다른 모듈의 local-exec과 무관하게 관측 모듈과 그 의존만 적용한다.
