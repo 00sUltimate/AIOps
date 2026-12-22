@@ -72,7 +72,12 @@ resource "aws_iam_role_policy" "was_execution" {
 
 locals {
   # DB_URL comes from either the environment or the secret, never both.
-  was_keys = concat(var.was_db_url == null ? ["DB_URL"] : [], ["DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"])
+  # REDIS_PASSWORD is listed only with Redis, since a missing key in the secret stops the task from starting.
+  was_keys = concat(
+    var.was_db_url == null ? ["DB_URL"] : [],
+    ["DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"],
+    var.was_redis_endpoint == null ? [] : ["REDIS_PASSWORD"]
+  )
   was_startup = local.reviewed_was ? {
     secrets = [for key in local.was_keys : {
       name      = key

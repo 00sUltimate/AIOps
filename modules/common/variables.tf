@@ -26,3 +26,10 @@ variable "app_port" {
     error_message = "app_port must be an integer between 1 and 65535."
   }
 }
+
+variable "redis_enabled" {
+  type        = bool
+  description = "Create the Redis security group, app-to-Redis 6379 and its web egress"
+  default     = false
+  nullable    = false
+}

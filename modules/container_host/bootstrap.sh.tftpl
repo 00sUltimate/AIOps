@@ -1,0 +1,99 @@
+#!/bin/bash
+# boot generation ${boot_generation}
+set -Eeuo pipefail
+umask 077
+# 표시줄 · 로그 경로를 storage 와 맞춰 modules/storage/wait-ready.sh 를 그대로 준비 게이트로 쓴다.
+exec >>/var/log/aiops-storage.log 2>&1
+mark() { echo "AIOPS-STORAGE ${name} $*" >/dev/console; }
+phase=network
+# set -u 같은 ERR 밖의 종료도 실패로 남겨 게이트가 시간 초과까지 기다리지 않게 한다.
+trap '[ $? -eq 0 ] || mark FAIL "$phase"' EXIT
+mark START
+
+# 같은 apply 에서 NAT가 막 만들어졌으면 포워딩이 켜질 때까지 기다린다. 응답 코드와 상관없이 연결만 확인한다.
+reachable() { curl -sS -o /dev/null --max-time 5 https://api.ecr.${region}.amazonaws.com/; }
+for _ in $(seq 1 18); do
+  reachable && break
+  sleep 5
+done
+reachable
+
+# 일시 오류를 흡수한다. 4번 시도하고 사이에 5초 쉰다.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return 0
+    echo "Attempt $attempt failed: $1" >&2
+    sleep 5
+  done
+  "$@"
+}
+
+phase=install
+dnf install -y --setopt=retries=8 docker
+systemctl enable --now docker
+
+install -d -m 0755 /opt/aiops-host
+cat >/opt/aiops-host/env_file.py <<'PYTHON'
+${env_file}
+PYTHON
+cat >/opt/aiops-host/config.json <<'JSON'
+${config}
+JSON
+cat >/usr/local/sbin/aiops-host-env <<'ENV'
+#!/bin/bash
+set -Eeuo pipefail
+umask 077
+install -d -m 0700 /run/aiops-host
+aws secretsmanager get-secret-value --region ${region} --secret-id '${secret_arn}' \
+  --query SecretString --output text |
+  python3 /opt/aiops-host/env_file.py /opt/aiops-host/config.json >/run/aiops-host/${name}.env.tmp
+mv /run/aiops-host/${name}.env.tmp /run/aiops-host/${name}.env
+ENV
+chmod 0700 /usr/local/sbin/aiops-host-env
+
+phase=image
+# ECR 토큰을 루트 디스크에 남기지 않는다.
+export DOCKER_CONFIG=/run/aiops-host/docker
+install -d -m 0700 "$DOCKER_CONFIG"
+ecr_login() { aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${registry}; }
+retry ecr_login
+retry docker pull '${image}'
+rm -rf "$DOCKER_CONFIG"
+unset DOCKER_CONFIG
+
+phase=secret
+retry /usr/local/sbin/aiops-host-env
+
+cat >/etc/systemd/system/aiops-${name}.service <<'UNIT'
+[Unit]
+Description=${name} container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=/usr/local/sbin/aiops-host-env
+ExecStartPre=-/usr/bin/docker rm -f ${name}
+ExecStart=/usr/bin/docker run --rm --name ${name} --network host --pull never --env-file /run/aiops-host/${name}.env ${image}
+ExecStop=/usr/bin/docker stop -t 30 ${name}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+phase=start
+systemctl daemon-reload
+systemctl enable --now aiops-${name}.service
+
+phase=ready
+ready() { ${ready_command}; }
+for _ in $(seq 1 45); do
+  ready && break
+  sleep 5
+done
+ready
+mark READY

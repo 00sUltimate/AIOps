@@ -30,6 +30,13 @@ storage_boot_generation = 0
 # storage_images를 지정하면 이 이름의 DB가 첫 초기화 때 만들어지고, WAS의 DB_URL은 PgBouncer 사설 주소와 이 DB 이름으로 만들어져 시크릿에서 읽지 않는다.
 was_db_name = "tripadvisor"
 
+# ECR의 tripadvisor/redis에 게시된 이미지 다이제스트. null이면 Redis EC2 · 보안 그룹 · WAS의 Redis 설정을 만들지 않는다. README의 Redis 절 참고.
+# redis_image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+redis_image_digest = null
+redis_secret_name  = "aiops/data"
+# 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Redis EC2만 교체된다.
+redis_boot_generation = 0
+
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null
 

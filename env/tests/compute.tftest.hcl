@@ -268,6 +268,41 @@ run "db_url_from_terraform_pgbouncer" {
   }
 }
 
+run "redis_settings_from_terraform_redis" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
+    expected_image_digest        = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    app_health_path              = "/healthz"
+    app_port                     = 8080
+    was_db_url                   = "jdbc:postgresql://10.42.3.10:6432/tripadvisor"
+    was_redis_endpoint           = { host = "10.42.3.30", port = 6379 }
+  }
+
+  assert {
+    condition = (
+      [for e in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment : "${e.name}=${e.value}"] ==
+      ["SERVER_PORT=8080", "DB_URL=jdbc:postgresql://10.42.3.10:6432/tripadvisor", "REDIS_HOST=10.42.3.30", "REDIS_PORT=6379"]
+    )
+    error_message = "The Terraform-managed Redis address must reach the container as plain REDIS_HOST and REDIS_PORT."
+  }
+
+  assert {
+    condition = (
+      toset([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets : s.name]) ==
+      toset(["DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY", "REDIS_PASSWORD"]) &&
+      alltrue([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets :
+        s.valueFrom == "${data.aws_secretsmanager_secret.was[0].arn}:${s.name}::"
+      ])
+    )
+    error_message = "With Redis, REDIS_PASSWORD must come from the WAS secret as a reference."
+  }
+}
+
 run "temporary_was_ignores_db_url" {
   module {
     source = "../modules/compute"
@@ -278,6 +313,7 @@ run "temporary_was_ignores_db_url" {
     app_image_tag                = "temporary-was-v1"
     was_db_url                   = "jdbc:postgresql://10.42.3.10:6432/tripadvisor"
     was_db_direct_url            = "jdbc:postgresql://10.42.3.20:5432/tripadvisor"
+    was_redis_endpoint           = { host = "10.42.3.30", port = 6379 }
   }
 
   assert {
@@ -285,7 +321,7 @@ run "temporary_was_ignores_db_url" {
       [for e in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment : "${e.name}=${e.value}"] == ["PORT=8081"] &&
       try(one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets, null) == null
     )
-    error_message = "An unreviewed WAS image must not receive DB settings."
+    error_message = "An unreviewed WAS image must not receive DB or Redis settings."
   }
 }
 

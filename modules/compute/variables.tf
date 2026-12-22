@@ -116,6 +116,15 @@ variable "was_db_url" {
   }
 }
 
+variable "was_redis_endpoint" {
+  type = object({
+    host = string
+    port = number
+  })
+  description = "Private Redis address passed as REDIS_HOST and REDIS_PORT to reviewed WAS releases, which then also read REDIS_PASSWORD from the WAS secret. Null omits all three."
+  default     = null
+}
+
 variable "was_db_direct_url" {
   type        = string
   description = "Direct PostgreSQL JDBC URL passed as DB_DIRECT_URL to reviewed WAS releases for Flyway and Spring Batch metadata. Null omits it."
