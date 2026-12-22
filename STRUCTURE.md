@@ -6,11 +6,13 @@
 AIOps/
 ├── .github/
 │   ├── workflows/
+│   │   ├── bootstrap.yml          # bootstrap 수동 계획·적용과 상태 이전
 │   │   ├── deploy.yml             # 변경 계획·승인 및 WAS 릴리스
 │   │   └── terraform.yml          # Terraform 포맷·구문 검증 및 모듈 테스트 CI
 │   └── pull_request_template.md   # PR 작성 양식
 ├── bootstrap/                    # Terraform 상태 저장소 생성
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
+│   ├── backend.tf                 # 자기 상태용 S3 backend 선언
 │   ├── github-oidc.tf             # GitHub 환경별 선택적 IAM 역할
 │   ├── tests/github-oidc.tftest.hcl
 │   ├── main.tf                    # 상태용 S3 버킷·DynamoDB 잠금 테이블
@@ -20,6 +22,7 @@ AIOps/
 │   ├── variables.tf               # 버킷 이름·리전·잠금 테이블·태그 입력
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── docs/
+│   ├── bootstrap.md               # bootstrap 워크플로 설정·실행·복구 절차
 │   ├── deployment.md              # OIDC, 배포 승인, 복구 운영 절차
 │   └── was-monitoring.md          # WAS 모니터링 및 SSM 접속 절차
 ├── env/                          # 실제 인프라 배포의 루트 모듈
@@ -79,8 +82,10 @@ AIOps/
 │       ├── variables.tf
 │       └── versions.tf
 ├── scripts/
+│   ├── bootstrap.py              # bootstrap 상태 판별·적용·상태 이전과 보존
 │   ├── deploy.py                 # 계획 비교와 승인 후 적용
 │   ├── verify.py                 # ECS 리비전·ALB 상태 확인
+│   ├── test_bootstrap.py
 │   ├── test_deploy.py
 │   └── test_verify.py
 ├── .gitignore                    # 상태 파일·실제 tfvars 등 Git 제외

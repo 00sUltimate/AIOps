@@ -1,0 +1,51 @@
+name: Bootstrap state
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply after approval in aiops-bootstrap
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: aiops-terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  PROJECT_ACCOUNT: ${{ vars.PROJECT_ACCOUNT }}
+  STATE_BUCKET: ${{ vars.STATE_BUCKET }}
+  LOCK_TABLE: ${{ vars.LOCK_TABLE }}
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/main' && github.repository == '00sUltimate/AIOps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: aiops-bootstrap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      # 첫 실행에는 OIDC 역할이 아직 없어 environment 의 정적 키를 쓴다 (docs/bootstrap.md).
+      - uses: aws-actions/configure-aws-credentials@56679e1868ea189f7c467cc2e6a5aa126e4a9ec4 # v6
+        with:
+          aws-region: ap-northeast-2
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          allowed-account-ids: ${{ vars.PROJECT_ACCOUNT }}
+      - env:
+          BOOTSTRAP_TFVARS_JSON: ${{ secrets.BOOTSTRAP_TFVARS_JSON }}
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_APPLY: ${{ inputs.apply }}
+        run: python3 scripts/bootstrap.py
