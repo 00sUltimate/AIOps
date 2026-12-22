@@ -11,8 +11,11 @@ network_vpc_cidr = "10.42.0.0/16"
 existing_ecr_repository_name = "tripadvisor/was-api"
 app_port                     = 8080
 app_health_path              = "/healthz"
-# DB 연결 및 시크릿을 준비한 후 백엔드의 커밋 태그를 지정한다.
-app_image_tag = null
+# 검토된 태그와 다이제스트는 was-release.auto.tfvars.json에서 관리한다.
+app_image_tag   = null
+was_secret_name = "aiops/was"
+# 서울 ACM 인증서가 발급되고 HTTPS로 전환할 때만 true로 변경한다.
+was_https_enabled = false
 
 # PostgreSQL과 PgBouncer용 AMI를 각각 준비한 뒤 지정한다.
 storage_ami_ids               = null

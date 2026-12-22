@@ -83,6 +83,22 @@ variable "app_health_path" {
   }
 }
 
+variable "was_secret_name" {
+  type     = string
+  default  = "aiops/was"
+  nullable = false
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9/_+=.@-]{1,512}$", var.was_secret_name))
+    error_message = "Use a Secrets Manager name, never a secret value or ARN."
+  }
+}
+
+variable "was_https_enabled" {
+  type     = bool
+  default  = false
+  nullable = false
+}
+
 variable "expected_image_digest" {
   type        = string
   description = "Fail before deployment if the ECR tag no longer resolves to this digest"

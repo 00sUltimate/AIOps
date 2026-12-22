@@ -38,16 +38,41 @@ github_actions = {
 백엔드 담당자는 빌드에 성공한 `tripadvisor/was-api`의 전체 커밋 태그와 ECR 다이제스트를 전달한다. OCI 인덱스의 경우 태그에 연결된 최상위 다이제스트를 사용한다. AIOps에서는 Terraform만 태스크 정의와 서비스 버전을 갱신한다.
 
 1. 팀의 `TFVARS_JSON`에는 `existing_ecr_repository_name = "tripadvisor/was-api"`, 포트 8080, 경로 `/healthz`, `app_image_tag = null`에 해당하는 JSON 값을 넣는다. `was_release`는 이 파일에 덮어쓰지 않는다.
-2. 기본 릴리스는 비어 있다. 실제 DB와 JWT 시크릿 주입 및 태스크 시작에 필요한 메모리를 검증하기 전에는 활성화하지 않는다. 권한이 있는 담당자는 다음 명령으로 태그를 검증한다.
+2. [TripAdvisor ECR 푸시 기록](https://github.com/00sUltimate/TripAdvisor/actions/runs/49472070228)의 커밋 태그와 다이제스트가 릴리스 파일에 지정되어 있다. 서울 리전에서 이 태그가 여전히 같은 다이제스트를 가리키는지 확인한다. Terraform도 배포 계획에서 불일치를 거부한다.
 
 ```powershell
-aws ecr describe-images --region ap-northeast-2 --repository-name tripadvisor/was-api --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text
+$release = (Get-Content -Raw env/was-release.auto.tfvars.json | ConvertFrom-Json).was_release
+$digest = aws ecr describe-images --region ap-northeast-2 --repository-name tripadvisor/was-api --image-ids "imageTag=$($release.tag)" --query 'imageDetails[0].imageDigest' --output text
+if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mismatch" }
 ```
 
-3. `env/was-release.auto.tfvars.json`의 `was_release`를 `{"tag":"<전체 커밋 SHA>","digest":"sha256:<64자리 해시>"}` 객체로 바꿔 PR을 올린다. 이 파일은 로컬 Terraform도 자동으로 읽는다. DB·시크릿 준비 후 최초 서비스 생성은 수동 계획과 팀원 승인으로 진행한다.
+3. `env/was-release.auto.tfvars.json`은 로컬 Terraform도 자동으로 읽는다. 새 버전은 `was_release`를 `{"tag":"<전체 커밋 SHA>","digest":"sha256:<64자리 해시>"}`로 바꿔 PR을 올린다. 최초 배포와 HTTPS 전환은 수동 계획과 팀원 승인으로 진행한다.
 4. 첫 배포가 안정화된 뒤 저장소 변수 `WAS_CD_ENABLED=true`를 켜면 이 파일이 main에서 바뀔 때만 릴리스 계획이 자동 실행된다. 승인 전후 모두 ECS 태스크 정의 교체와 서비스 업데이트만 허용한다. 다른 인프라 변경이 섞이면 별도 수동 계획으로 검토한다. 자동 실행에도 팀원 승인이 필요하다.
 5. 이전 태스크 정의는 복구를 위해 남긴다. 롤백 보존 기간을 정한 후 미사용 리비전과 이미지 정리는 별도로 진행한다. 이전에 사용한 태그를 덮어쓰지 않는다.
 
+
+### 1단계 · 인증서 발급 전 ECS 기동
+
+- `TFVARS_JSON`에서 기존 인프라 입력을 유지하고 `was_https_enabled`는 false로 둔다. 첫 배포 시 `WAS_CD_ENABLED`는 끈다. 새 리소스 생성은 이미지 교체만 허용하는 자동 릴리스 범위를 벗어난다.
+- 서울 리전의 Secrets Manager에 AWS 관리 키로 암호화한 JSON 시크릿을 준비한다. 기본 이름은 `aiops/was`이며 다른 이름은 `was_secret_name`으로 지정한다. Terraform에는 이름과 ARN만 전달한다. [ECS의 JSON 키 주입](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)에 필요한 에이전트 1.37.0 이상을 사용한다. 비밀값을 바꾼 뒤에는 태스크를 교체해야 한다.
+
+| 키 | 준비 조건 |
+| --- | --- |
+| `DB_URL` | 태스크에서 접근 가능한 PostgreSQL JDBC 주소. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
+| `DB_USERNAME`, `DB_PASSWORD` | 대상 DB의 접속 계정. 첫 기동 전 Flyway 마이그레이션 권한과 백업을 점검한다. |
+| `JWT_SECRET` | 백엔드가 요구하는 32바이트 이상의 임의 서명 키 |
+| `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
+
+- 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 계획 역할에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 적용 역할은 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
+- 기존 승인 절차로 main의 계획을 검토하고 적용한다. 1차 기동은 사설 EC2 한 대에서 태스크 한 개를 실행한다. 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. 적용 후 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404여야 한다. 이 단계에서는 ACM이나 Route 53을 조회하지 않는다.
+- 기동 실패 시 ECS 서비스 이벤트와 CloudWatch Logs의 `/ecs/<name>-was`를 확인한다. 로그 보관 기간은 7일이다. 실제 데이터와 토큰은 공유하지 않는다.
+
+### 2단계 · jihodoo.shop HTTPS 전환
+
+1. 서울 ACM에서 도메인의 Amazon 발급 인증서가 `ISSUED`인지 확인한다. Route 53 퍼블릭 영역과 가비아 위임이 일치해야 한다. 기존 A 레코드가 있으면 충돌을 먼저 검토한다. 자동 덮어쓰기는 차단되어 있다.
+2. 기존 `TFVARS_JSON`에 `"was_https_enabled": true`를 반영해 수동 계획을 실행한다. 인증서와 퍼블릭 영역 조회, HTTPS 443 리스너, HTTP 리다이렉트, A Alias 변경을 확인한다. ACM 검증 CNAME과 가비아 네임서버는 유지한다.
+3. 승인 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP의 GET 상태 점검은 기존 모니터링용으로 유지한다. 일반 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
+4. 전환에 문제가 생기면 인증서를 지우지 않고 `was_https_enabled`만 false로 되돌린 계획을 검토한다. 이때 HTTPS와 관리 대상 A Alias가 제거되어 외부 서비스 접근이 중단된다. ECS와 HTTP 상태 점검은 유지된다.
 
 ## 배포 후 확인과 복구
 

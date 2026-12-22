@@ -1,3 +1,12 @@
+output "https_host" {
+  description = "Public domain only when the HTTPS listener and DNS alias are enabled"
+  value       = local.https ? local.domain : null
+  precondition {
+    condition     = !var.was_https_enabled || local.reviewed_was
+    error_message = "Enable HTTPS only for a reviewed TripAdvisor release."
+  }
+}
+
 output "repository_url" {
   description = "Push application images to this ECR repository"
   value       = local.repository_url

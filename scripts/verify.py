@@ -21,21 +21,27 @@ def check_service(response, revision):
         raise SystemExit("Unexpected ECS revision. Check for a rollback before retrying.")
 
 
-def check_health(host, path):
-    if (not re.fullmatch(r"[a-zA-Z0-9-]+\.ap-northeast-2\.elb\.amazonaws\.com", host)
-            or not re.fullmatch(r"/[a-zA-Z0-9_./-]*", path)):
+def check_health(host, path, *, https=False):
+    if https:
+        if host != "jihodoo.shop":
+            raise SystemExit("Unexpected public WAS domain.")
+    elif not re.fullmatch(r"[a-zA-Z0-9-]+\.ap-northeast-2\.elb\.amazonaws\.com", host):
         raise SystemExit("Invalid Seoul ALB endpoint.")
-    for attempt in range(6):
+    if not re.fullmatch(r"/[a-zA-Z0-9_./-]*", path):
+        raise SystemExit("Invalid health path.")
+    # Keep certificate validation enabled and allow extra time for the new DNS alias.
+    scheme, attempts = ("https", 24) if https else ("http", 6)
+    for attempt in range(attempts):
         result = subprocess.run(
             ["curl", "--disable", "--silent", "--show-error", "--max-time", "8",
-             "--output", "/dev/null", "--write-out", "%{http_code}", f"http://{host}{path}"],
+             "--output", "/dev/null", "--write-out", "%{http_code}", f"{scheme}://{host}{path}"],
             text=True, stdout=subprocess.PIPE,
         )
         if result.returncode == 0 and result.stdout == "200":
             return
-        if attempt < 5:
+        if attempt + 1 < attempts:
             time.sleep(5)
-    raise SystemExit("ALB health check failed. Check the service and restore a known good release.")
+    raise SystemExit(f"Health check failed for {scheme}://{host}{path}. Check the endpoint and service.")
 
 
 def verify(compute):
@@ -49,4 +55,7 @@ def verify(compute):
     )
     check_service(json.loads(response), compute["task_definition_arn"])
     check_health(compute["alb_dns_name"], compute["health_path"])
+    if compute.get("https_host"):
+        check_health(compute["https_host"], compute["health_path"], https=True)
+        print("Public HTTPS health check passed.")
     print("Expected ECS revision is stable. ALB returned HTTP 200.")

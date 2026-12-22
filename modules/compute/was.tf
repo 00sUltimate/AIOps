@@ -1,0 +1,89 @@
+# Only the ARN and key names enter state. The ECS agent fetches values at task start.
+data "aws_secretsmanager_secret" "was" {
+  count = local.reviewed_was ? 1 : 0
+  name  = var.was_secret_name
+}
+
+data "aws_region" "was" {
+  count = local.reviewed_was ? 1 : 0
+
+  lifecycle {
+    postcondition {
+      condition     = self.name == "ap-northeast-2"
+      error_message = "The reviewed WAS release and its dependencies must be in Seoul."
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_group" "was" {
+  count = local.reviewed_was ? 1 : 0
+
+  name              = "/ecs/${var.name}-was"
+  retention_in_days = 7
+  tags              = var.tags
+}
+
+resource "aws_iam_role" "was_execution" {
+  count = local.reviewed_was ? 1 : 0
+
+  name = "${var.name}-was-execution"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+    }]
+  })
+  tags = var.tags
+}
+
+resource "aws_iam_role_policy" "was_execution" {
+  count = local.reviewed_was ? 1 : 0
+
+  name = "was-startup"
+  role = aws_iam_role.was_execution[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "secretsmanager:GetSecretValue"
+        Resource = data.aws_secretsmanager_secret.was[0].arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "ecr:GetAuthorizationToken"
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"]
+        Resource = one(data.aws_ecr_repository.existing[*].arn)
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.was[0].arn}:*"
+      }
+    ]
+  })
+}
+
+locals {
+  was_keys = ["DB_URL", "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"]
+  was_startup = local.reviewed_was ? {
+    secrets = [for key in local.was_keys : {
+      name      = key
+      valueFrom = "${data.aws_secretsmanager_secret.was[0].arn}:${key}::"
+    }]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.was[0].name
+        awslogs-region        = data.aws_region.was[0].name
+        awslogs-stream-prefix = "ecs"
+      }
+    }
+  } : null
+}

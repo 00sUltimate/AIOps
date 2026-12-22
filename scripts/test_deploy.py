@@ -61,7 +61,22 @@ class ReleaseTests(unittest.TestCase):
 
         deploy.check_release_scope(plan("module.compute.aws_ecs_service.app[0]", ["update"]))
         deploy.check_release_scope(plan("module.compute.aws_ecs_task_definition.app[0]", ["delete", "create"]))
-        for other in [plan("module.network.aws_vpc.this", ["delete"]),
+        for other in [plan("module.compute.aws_lb_listener.https[0]", ["create"]),
+                      plan("module.compute.aws_route53_record.was[0]", ["create"]),
+                      plan("module.network.aws_vpc.this", ["delete"]),
                       plan("module.compute.aws_ecs_service.app[0]", ["delete", "create"])]:
             with self.assertRaises(SystemExit):
                 deploy.check_release_scope(other)
+
+    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "workflow_dispatch"})
+    def test_certificate_is_optional_and_explicit(self):
+        deploy.check_release(self.config, self.release)
+        deploy.check_release(dict(self.config, was_https_enabled=True), self.release)
+        for value in ("false", 1, None):
+            with self.assertRaises(SystemExit):
+                deploy.check_release(dict(self.config, was_https_enabled=value), self.release)
+        with self.assertRaises(SystemExit):
+            deploy.check_release(dict(self.config, was_https_enabled=True), None)
+        for name in ("invalid name", None, 123):
+            with self.assertRaises(SystemExit):
+                deploy.check_release(dict(self.config, was_secret_name=name), self.release)

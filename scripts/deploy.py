@@ -61,6 +61,13 @@ def require_approval(environment):
 def check_release(config, release):
     if "was_release" in config:
         raise SystemExit("Set was_release only in the reviewed release file.")
+    if not isinstance(config.get("was_https_enabled", False), bool):
+        raise SystemExit("Set was_https_enabled to a JSON boolean.")
+    if config.get("was_https_enabled") and release is None:
+        raise SystemExit("HTTPS needs a reviewed WAS release.")
+    secret = config.get("was_secret_name", "aiops/was")
+    if not isinstance(secret, str) or not re.fullmatch(r"[a-zA-Z0-9/_+=.@-]{1,512}", secret):
+        raise SystemExit("Use a Secrets Manager name for was_secret_name.")
     if release is None:
         if os.environ.get("GITHUB_EVENT_NAME") == "push":
             raise SystemExit("Automatic deployment needs a release.")
