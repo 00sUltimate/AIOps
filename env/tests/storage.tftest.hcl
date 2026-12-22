@@ -212,6 +212,8 @@ run "postgres_boot_script" {
         "\nsystemctl enable aiops-postgres-accounts.service\n",
         "phase=accounts\nretry systemctl start aiops-postgres-accounts.service\nmark READY\n",
         "After=aiops-postgres.service\nPartOf=aiops-postgres.service\nStartLimitIntervalSec=0\n\n[Service]\nExecStartPre=-/usr/bin/docker rm -f postgres-exporter\n",
+        "[Install]\nWantedBy=multi-user.target\nUNIT\ncat >/etc/systemd/system/aiops-postgres-exporter.service",
+        "[Install]\nWantedBy=multi-user.target\n# PartOf는 시작을 전파하지 않는다. DB 서비스를 멈췄다가 다시 시작해도 돌아오게 한다.\nWantedBy=aiops-postgres.service\nUNIT\n",
         "\nsystemctl enable --now aiops-node-exporter.service\n",
         "\nsystemctl enable --now aiops-postgres-exporter.service\n",
         ] : strcontains(templatefile("../modules/storage/bootstrap.sh.tftpl", merge(local.bootstrap, {
@@ -263,6 +265,7 @@ run "pgbouncer_boot_script" {
     condition = alltrue([
       for check in [
         ["After=aiops-pgbouncer.service\nPartOf=aiops-pgbouncer.service\nStartLimitIntervalSec=0\n\n[Service]\nExecStartPre=-/usr/bin/docker rm -f pgbouncer-exporter\n", true],
+        ["[Install]\nWantedBy=multi-user.target\n# PartOf는 시작을 전파하지 않는다. DB 서비스를 멈췄다가 다시 시작해도 돌아오게 한다.\nWantedBy=aiops-pgbouncer.service\nUNIT\n", true],
         ["mark READY\n", true],
         ["\ntrap - EXIT\n", true],
         ["aiops-postgres-accounts", false],
@@ -298,6 +301,53 @@ run "exporters_disabled_by_default" {
   assert {
     condition     = length(local.exporters["postgres"]) == 0 && length(local.exporters["pgbouncer"]) == 0
     error_message = "No exporter may be planned without a digest."
+  }
+}
+
+# 수집기가 없는 두 호스트의 user data가 한 바이트라도 바뀌면 운영 중인 PostgreSQL · PgBouncer EC2가 교체된다.
+# 교체를 의도한 변경이면 해시를 새 값으로 고친다.
+# 볼륨 ID와 사설 주소를 고정해 모의 apply로 확인한다. target이 준비 게이트를 빼므로 local-exec는 실행되지 않는다.
+run "user_data_without_exporters_is_pinned" {
+  command = apply
+
+  module {
+    source = "../modules/storage"
+  }
+
+  plan_options {
+    target = [aws_instance.pgbouncer]
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret.data[0]
+    values = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef" }
+  }
+
+  override_resource {
+    target = aws_ebs_volume.postgres_data
+    values = { id = "vol-0123456789abcdef0" }
+  }
+
+  override_resource {
+    target = aws_instance.postgres
+    values = { private_ip = "10.42.32.10" }
+  }
+
+  variables {
+    images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+
+  assert {
+    condition     = sha256(aws_instance.postgres[0].user_data) == "079640a8884efa0c6418b4d282a520f9790b796e09f3e4897e72e0146ca8bb57"
+    error_message = "The user data of a PostgreSQL host without exporters changed, which replaces the running host."
+  }
+
+  assert {
+    condition     = sha256(aws_instance.pgbouncer[0].user_data) == "99db35016e1094bf18e462f2b07b43ebf978f6ac1bc1c302fff17127ba559a6c"
+    error_message = "The user data of a PgBouncer host without exporters changed, which replaces the running host."
   }
 }
 
