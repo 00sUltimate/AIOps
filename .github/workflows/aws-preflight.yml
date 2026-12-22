@@ -1,0 +1,51 @@
+name: AWS deployment preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aiops-terraform-state
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && github.repository == '00sUltimate/AIOps'
+    environment: aiops-bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check caller before exposing any account number in the job environment
+        id: caller
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ap-northeast-2
+          AWS_EC2_METADATA_DISABLED: "true"
+        shell: bash
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text 2>/dev/null) || {
+            echo "::error::Cannot verify the AWS caller."
+            exit 1
+          }
+          [[ "$account" =~ ^[0-9]{12}$ ]] || exit 1
+          echo "::add-mask::$account"
+          echo "account=$account" >> "$GITHUB_OUTPUT"
+      - name: Stop on missing or mismatched project account
+        if: steps.caller.outputs.account != vars.PROJECT_ACCOUNT
+        run: |
+          echo "::error::Check PROJECT_ACCOUNT and the bootstrap credentials."
+          exit 1
+      - name: Inspect AWS metadata
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ap-northeast-2
+          AWS_EC2_METADATA_DISABLED: "true"
+          PROJECT_ACCOUNT: ${{ steps.caller.outputs.account }}
+        run: python3 scripts/aws_preflight.py
