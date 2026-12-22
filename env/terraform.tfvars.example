@@ -62,6 +62,17 @@ mongodb_data_volume_size_gib = 20
 # 부팅이 실패했거나 계정 비밀번호를 바꿨으면 값을 1 올려 다시 적용한다. MongoDB EC2만 교체되고 데이터 볼륨은 유지된다.
 mongodb_boot_generation = 0
 
+# Redis · Nginx · MongoDB EC2의 지표 수집기 이미지 다이제스트 (공개 레지스트리). 빠지거나 null인 수집기는 띄우지 않는다.
+# 켜지 않은 EC2의 수집기는 무시한다. 넣거나 바꾸면 그 수집기가 도는 EC2가 교체된다. README의 지표 수집기 절 참고.
+# 순서대로 prom/node-exporter:v1.13.1, oliver006/redis_exporter:v1.99.0, nginx/nginx-prometheus-exporter:1.5.4, percona/mongodb_exporter:0.55.0.
+# host_exporter_images = {
+#   node    = "sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe"
+#   redis   = "sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad"
+#   nginx   = "sha256:a29a3292b9b539cdc21fae4d7d143fa337341e5891fd619c328086850b85cfbc"
+#   mongodb = "sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a"
+# }
+host_exporter_images = {}
+
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null
 

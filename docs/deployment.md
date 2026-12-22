@@ -105,7 +105,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 ### 컨테이너 호스트의 지표 수집기
 
-Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_images`에 `node`, `redis`, `nginx`, `mongodb` 다이제스트를 넣어 켠다. 키를 빼거나 null로 두면 그 수집기는 뜨지 않는다. 수집기 목록과 태그 형식은 [README](../README.md#지표-수집기와-수집-대상-태그)에 있다.
+Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_images`에 `node`, `redis`, `nginx`, `mongodb` 다이제스트를 넣어 켠다(값은 `env/terraform.tfvars.example`). 키를 빼거나 null로 두면 그 수집기는 뜨지 않는다. 수집기 목록과 태그 형식은 [README](../README.md#지표-수집기와-수집-대상-태그)에 있다.
 
 - 공개 레지스트리에서 받으므로 ECR 게시나 배포 키 권한 추가는 필요 없다. 다이제스트가 실제로 있는지는 plan이 확인하지 않는다. 틀리면 배포는 성공하고 수집기만 30초마다 pull을 다시 시도하므로 적용 뒤 EC2의 `systemctl status aiops-<수집기>-exporter`로 확인한다.
 - **`node` 다이제스트를 넣거나 바꾸거나 빼면 켜져 있는 세 EC2가 모두 교체된다.** 나머지는 자기 EC2만 교체하지만 `redis`는 Redis 주소가 바뀌어 Nginx EC2도 교체된다. 교체되는 동안 Nginx를 쓰는 WAS는 DB · Redis를 잃고(위 표), MongoDB도 중단된다. Redis 캐시는 비어서 시작하고 MongoDB 데이터와 사설 IP는 유지된다. 네 값을 한 번에 넣고 적용 시점을 정해 둔다.

@@ -14,7 +14,9 @@ locals {
       image   = "oliver006/redis_exporter"
       port    = 9121
       options = "--env REDIS_ADDR=redis://127.0.0.1:6379"
-      env     = { REDIS_PASSWORD = "REDIS_PASSWORD" }
+      # /scrape?target=는 요청이 지정한 주소로 Redis 비밀번호를 보낸다.
+      args = "--disable-scrape-endpoint"
+      env  = { REDIS_PASSWORD = "REDIS_PASSWORD" }
     }
     nginx = {
       image = "nginx/nginx-prometheus-exporter"

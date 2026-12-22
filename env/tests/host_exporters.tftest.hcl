@@ -62,7 +62,7 @@ run "node_and_own_exporter_on_each_host" {
         image   = "oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222"
         port    = 9121
         options = "--env REDIS_ADDR=redis://127.0.0.1:6379"
-        args    = ""
+        args    = "--disable-scrape-endpoint"
         env     = { REDIS_PASSWORD = "REDIS_PASSWORD" }
       }
     })

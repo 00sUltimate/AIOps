@@ -319,6 +319,8 @@ run "exporters_beside_container" {
 
       [Install]
       WantedBy=multi-user.target
+      # PartOf는 시작을 전파하지 않는다. 본체를 멈췄다가 다시 시작해도 돌아오게 한다.
+      WantedBy=aiops-redis.service
       UNIT
       systemctl daemon-reload
       systemctl enable --now aiops-node-exporter.service
@@ -373,7 +375,8 @@ run "exporter_optional_fields" {
     condition = (
       strcontains(aws_instance.this.user_data, "no-new-privileges nginx/nginx-prometheus-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111\n") &&
       strcontains(aws_instance.this.user_data, "no-new-privileges --env-file /run/aiops-host/other-exporter.env example/other@") &&
-      !strcontains(aws_instance.this.user_data, "nginx-exporter.env") && !strcontains(aws_instance.this.user_data, "PartOf=")
+      !strcontains(aws_instance.this.user_data, "nginx-exporter.env") && !strcontains(aws_instance.this.user_data, "PartOf=") &&
+      !strcontains(aws_instance.this.user_data, "WantedBy=aiops-")
     )
     error_message = "An exporter must get an env file only when it asks for a secret, and no tie to a container of another name."
   }

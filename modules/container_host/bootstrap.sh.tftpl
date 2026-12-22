@@ -182,6 +182,10 @@ RestartSec=30
 
 [Install]
 WantedBy=multi-user.target
+%{ if exporter == name ~}
+# PartOf는 시작을 전파하지 않는다. 본체를 멈췄다가 다시 시작해도 돌아오게 한다.
+WantedBy=aiops-${name}.service
+%{ endif ~}
 UNIT
 %{ endfor ~}
 systemctl daemon-reload

@@ -229,7 +229,7 @@ mongodb_boot_generation      = 0
 ```
 
 - **계정**: `data_secret_name` 시크릿(기본 `aiops/data`)의 `MONGO_*` 키에서 관리자 · 모니터 · 코어 계정과 keyFile을 읽는다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝나고, 사유는 부팅 로그에 키 이름으로 남는다. 코어 계정은 `aiops` DB에만 읽기 · 쓰기 권한을 가진다. 접속 주소는 `mongodb://<코어 계정>@<사설 주소>:27017/aiops`다.
-- **비밀번호 교체**: 모니터 · 코어 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다.
+- **비밀번호 교체**: 모니터 · 코어 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다. 모니터 비밀번호를 시크릿에서 바꾸고 `mongodb_boot_generation`을 올리기 전에 MongoDB 컨테이너가 다시 시작되면(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 수집기만 새 값을 받아 인증이 깨지고 그때부터 MongoDB 지표가 끊긴다.
 - **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 두 계정을 맞춰야 준비된 것으로 본다.
 - **보안 그룹**: 받는 연결이 없고 부팅용 80 · 443 egress만 연다. 코어와 모니터링을 올릴 때 27017과 지표 포트를 연다.
 - **데이터와 주소**: 데이터는 별도 암호화 EBS 볼륨에 저장하고 사설 IP는 별도 네트워크 인터페이스에 고정한다. 둘 다 EC2가 교체돼도 남으므로 replica set이 같은 데이터와 멤버 주소로 다시 PRIMARY가 된다. 교체되는 동안에는 MongoDB가 중단된다.
@@ -240,7 +240,7 @@ mongodb_boot_generation      = 0
 
 ## 지표 수집기와 수집 대상 태그
 
-Redis · Nginx · MongoDB EC2의 지표 수집기는 `host_exporter_images`에 다이제스트를 넣은 것만 뜬다. Storage의 `storage_exporter_images`와는 별개 변수다. 아래 다이제스트는 형식을 보여주는 예시다. 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지이므로 그 태그의 다이제스트를 넣는다.
+Redis · Nginx · MongoDB EC2의 지표 수집기는 `host_exporter_images`에 다이제스트를 넣은 것만 뜬다. Storage의 `storage_exporter_images`와는 별개 변수다. 아래 다이제스트는 형식을 보여주는 예시다. 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지이며, 아래 버전의 실제 다이제스트는 `env/terraform.tfvars.example`에 있다. 켜지 않은 EC2의 수집기 다이제스트는 오류 없이 무시된다.
 
 ```hcl
 host_exporter_images = {
@@ -253,14 +253,14 @@ host_exporter_images = {
 
 | 수집기 | EC2 | 포트 | 이미지 | 읽는 계정 |
 | --- | --- | --- | --- | --- |
-| `node` | 세 EC2 모두 | `9100` | `prom/node-exporter` | 없음 |
-| `redis` | Redis | `9121` | `oliver006/redis_exporter` | `REDIS_PASSWORD` |
-| `nginx` | Nginx | `9113` | `nginx/nginx-prometheus-exporter` | 없음 (`8081`의 상태 페이지) |
-| `mongodb` | MongoDB | `9216` | `percona/mongodb_exporter` | `MONGO_MONITOR_USER` · `MONGO_MONITOR_PASSWORD` |
+| `node` | 세 EC2 모두 | `9100` | `prom/node-exporter:v1.13.1` | 없음 |
+| `redis` | Redis | `9121` | `oliver006/redis_exporter:v1.99.0` | `REDIS_PASSWORD` |
+| `nginx` | Nginx | `9113` | `nginx/nginx-prometheus-exporter:1.5.4` | 없음 (`8081`의 상태 페이지) |
+| `mongodb` | MongoDB | `9216` | `percona/mongodb_exporter:0.55.0` | `MONGO_MONITOR_USER` · `MONGO_MONITOR_PASSWORD` |
 
 - **교체**: 다이제스트를 넣거나 바꾸거나 빼면 user data가 바뀌어 그 수집기가 도는 EC2가 교체된다. `node`는 세 EC2를 모두 교체한다. Redis EC2가 교체되면 새 주소 때문에 Nginx EC2도 교체된다. 비워 두면 EC2는 그대로다.
-- **준비 게이트**: `READY` 뒤에 별도 systemd 서비스(`aiops-<수집기>-exporter`)로 시작하므로 수집기의 pull · 기동 실패는 배포를 막지 않고 30초마다 재시도한다. 본체 이름과 같은 수집기는 본체 서비스를 재시작하면 함께 재시작한다.
-- **비밀**: 수집기에는 자기 계정만 담은 env 파일(`/run/aiops-host/<수집기>-exporter.env`, 0600)을 넘긴다. user data · 로그 · 프로세스 인자에는 남지 않지만, 본체 컨테이너와 마찬가지로 EC2의 root는 `docker inspect`로 볼 수 있다. 모듈의 `exporters`가 `secret_env`에 없는 변수를 가리키면 plan이 실패한다.
+- **준비 게이트**: `READY` 뒤에 별도 systemd 서비스(`aiops-<수집기>-exporter`)로 시작하므로 수집기의 pull · 기동 실패는 배포를 막지 않고 30초마다 재시도한다. 본체 이름과 같은 수집기는 본체 서비스와 함께 멈추고 다시 시작한다.
+- **비밀**: 수집기에는 자기 계정만 담은 env 파일(`/run/aiops-host/<수집기>-exporter.env`, 0600)을 넘긴다. user data · 로그 · 프로세스 인자에는 남지 않지만, 본체 컨테이너와 마찬가지로 EC2의 root는 `docker inspect`로 볼 수 있다. Redis 수집기의 `/scrape`는 요청이 지정한 주소로 비밀번호를 보내므로 꺼 둔다. 모듈의 `exporters`가 `secret_env`에 없는 변수를 가리키면 plan이 실패한다.
 - **태그**: 수집기를 켠 EC2에는 `MetricsRole`(`redis` · `nginx` · `mongodb` · `postgres` · `pgbouncer`)과 `MetricsTargets`(예: `node:9100 redis:9121`, 켠 수집기의 `<이름>:<포트>`를 이름순 · 공백 구분)가 붙는다. Storage EC2도 같다. 수집기가 없으면 두 태그도 없다. 태그만 바뀌는 변경은 EC2를 교체하지 않는다.
 - **보안 그룹**: 수집기 포트를 여는 규칙은 아직 없어 EC2 밖에서는 닿지 않는다.
 
