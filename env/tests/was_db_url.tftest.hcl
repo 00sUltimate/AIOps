@@ -33,9 +33,9 @@ variables {
 run "plan_release_with_managed_pgbouncer" {
   command = plan
   variables {
-    storage_ami_ids = {
-      postgres  = "ami-00000000000000001"
-      pgbouncer = "ami-00000000000000002"
+    storage_images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   }
   assert {

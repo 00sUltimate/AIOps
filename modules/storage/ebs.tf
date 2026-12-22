@@ -5,12 +5,9 @@ resource "aws_ebs_volume" "postgres_data" {
   type              = "gp3"
   size              = var.postgres_data_volume_size_gib
   encrypted         = true
+  final_snapshot    = true
 
   tags = merge(var.tags, { Name = "${var.name}-postgres-data" })
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "aws_volume_attachment" "postgres_data" {
@@ -18,6 +15,6 @@ resource "aws_volume_attachment" "postgres_data" {
 
   device_name                    = "/dev/sdf"
   volume_id                      = aws_ebs_volume.postgres_data[0].id
-  instance_id                    = aws_instance.data["postgres"].id
+  instance_id                    = aws_instance.postgres[0].id
   stop_instance_before_detaching = true
 }

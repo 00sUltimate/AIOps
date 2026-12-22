@@ -1,25 +1,64 @@
 locals {
-  enabled = var.ami_ids != null
-  hosts = local.enabled ? {
-    postgres = {
-      ami               = var.ami_ids.postgres
-      security_group_id = var.postgres_security_group_id
-    }
-    pgbouncer = {
-      ami               = var.ami_ids.pgbouncer
-      security_group_id = var.pgbouncer_security_group_id
-    }
+  enabled = var.images != null
+  repositories = local.enabled ? {
+    postgres  = "tripadvisor/postgres"
+    pgbouncer = "tripadvisor/pgbouncer"
   } : {}
+  images = {
+    for role, repository in data.aws_ecr_repository.storage :
+    role => "${repository.repository_url}@${data.aws_ecr_image.storage[role].image_digest}"
+  }
+  bootstrap = {
+    region      = var.region
+    secret_arn  = one(data.aws_secretsmanager_secret.was[*].arn)
+    db_name     = var.db_name
+    registry    = local.enabled ? split("/", data.aws_ecr_repository.storage["postgres"].repository_url)[0] : null
+    credentials = file("${path.module}/credentials.py")
+  }
 }
 
-resource "aws_instance" "data" {
-  for_each = local.hosts
+data "aws_ssm_parameter" "al2023" {
+  count = local.enabled ? 1 : 0
 
-  ami                         = each.value.ami
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
+
+data "aws_ecr_repository" "storage" {
+  for_each = local.repositories
+
+  name = each.value
+}
+
+# 게시되지 않은 다이제스트는 plan에서 실패시킨다.
+data "aws_ecr_image" "storage" {
+  for_each = local.repositories
+
+  repository_name = data.aws_ecr_repository.storage[each.key].name
+  image_digest    = var.images[each.key]
+}
+
+data "aws_secretsmanager_secret" "was" {
+  count = local.enabled ? 1 : 0
+
+  name = var.was_secret_name
+}
+
+resource "aws_instance" "postgres" {
+  count = local.enabled ? 1 : 0
+
+  ami                         = data.aws_ssm_parameter.al2023[0].value
   instance_type               = "t3.micro"
   subnet_id                   = var.data_subnet_id
   associate_public_ip_address = false
-  vpc_security_group_ids      = [each.value.security_group_id]
+  vpc_security_group_ids      = [var.postgres_security_group_id]
+  iam_instance_profile        = aws_iam_instance_profile.storage[0].name
+  user_data = replace(templatefile("${path.module}/bootstrap.sh.tftpl", merge(local.bootstrap, {
+    role          = "postgres"
+    image         = local.images["postgres"]
+    volume_serial = replace(aws_ebs_volume.postgres_data[0].id, "-", "")
+    postgres_host = ""
+  })), "\r\n", "\n")
+  user_data_replace_on_change = true
 
   metadata_options {
     http_tokens = "required"
@@ -30,5 +69,64 @@ resource "aws_instance" "data" {
     volume_type = "gp3"
   }
 
-  tags = merge(var.tags, { Name = "${var.name}-${each.key}" })
+  tags = merge(var.tags, { Name = "${var.name}-postgres" })
+
+  depends_on = [aws_iam_role_policy.storage]
+
+  lifecycle {
+    # AMI 갱신마다 DB 호스트가 교체되지 않게 한다.
+    ignore_changes = [ami]
+  }
+}
+
+resource "aws_instance" "pgbouncer" {
+  count = local.enabled ? 1 : 0
+
+  ami                         = data.aws_ssm_parameter.al2023[0].value
+  instance_type               = "t3.micro"
+  subnet_id                   = var.data_subnet_id
+  associate_public_ip_address = false
+  vpc_security_group_ids      = [var.pgbouncer_security_group_id]
+  iam_instance_profile        = aws_iam_instance_profile.storage[0].name
+  user_data = replace(templatefile("${path.module}/bootstrap.sh.tftpl", merge(local.bootstrap, {
+    role          = "pgbouncer"
+    image         = local.images["pgbouncer"]
+    volume_serial = ""
+    postgres_host = aws_instance.postgres[0].private_ip
+  })), "\r\n", "\n")
+  user_data_replace_on_change = true
+
+  metadata_options {
+    http_tokens = "required"
+  }
+
+  root_block_device {
+    encrypted   = true
+    volume_type = "gp3"
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-pgbouncer" })
+
+  depends_on = [aws_iam_role_policy.storage]
+
+  lifecycle {
+    ignore_changes = [ami]
+  }
+}
+
+# 두 호스트가 콘솔에 READY를 남길 때까지 apply를 붙잡아 WAS가 준비된 DB에만 연결되게 한다.
+resource "terraform_data" "ready" {
+  count = local.enabled ? 1 : 0
+
+  triggers_replace = [aws_instance.postgres[0].id, aws_instance.pgbouncer[0].id]
+
+  provisioner "local-exec" {
+    command = "bash ${path.module}/wait-ready.sh"
+    environment = {
+      REGION = var.region
+      HOSTS  = "postgres=${aws_instance.postgres[0].id} pgbouncer=${aws_instance.pgbouncer[0].id}"
+    }
+  }
+
+  depends_on = [aws_volume_attachment.postgres_data]
 }

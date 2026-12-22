@@ -1,17 +1,21 @@
 output "pgbouncer_endpoint" {
-  description = "Private address and port for app clients, once PgBouncer is configured"
+  description = "Private address and port for app clients, available once both hosts report ready"
   value = local.enabled ? {
-    host = aws_instance.data["pgbouncer"].private_ip
+    host = aws_instance.pgbouncer[0].private_ip
     port = 6432
   } : null
+
+  depends_on = [terraform_data.ready]
 }
 
 output "postgres_endpoint" {
-  description = "Private address and port for PgBouncer to use as its PostgreSQL backend"
+  description = "Private PostgreSQL address and port for direct app connections, available once both hosts report ready"
   value = local.enabled ? {
-    host = aws_instance.data["postgres"].private_ip
+    host = aws_instance.postgres[0].private_ip
     port = 5432
   } : null
+
+  depends_on = [terraform_data.ready]
 }
 
 output "postgres_data_volume_id" {

@@ -38,7 +38,9 @@ run "network_with_shared_nat" {
       output.primary.app_subnet_id == aws_subnet.app["apne2-az1"].id &&
       output.primary.data_subnet_id == aws_subnet.data["apne2-az1"].id &&
       output.scale_out.availability_zone_id == "apne2-az2" &&
-      output.scale_out.app_subnet_id == aws_subnet.app["apne2-az2"].id
+      output.scale_out.app_subnet_id == aws_subnet.app["apne2-az2"].id &&
+      output.storage_placement.data_subnet_id == output.primary.data_subnet_id &&
+      output.storage_placement.data_subnet_availability_zone == output.primary.data_subnet_availability_zone
     )
     error_message = "Baseline workloads must use the first AZ and app scale-out must target the second AZ."
   }
@@ -53,21 +55,27 @@ run "network_with_shared_nat" {
         for zone, route in aws_route.app_default : route.destination_cidr_block == "0.0.0.0/0" &&
         route.route_table_id == aws_route_table_association.app[zone].route_table_id &&
         route.network_interface_id == aws_instance.nat.primary_network_interface_id
-      ])
+      ]) &&
+      aws_route.data_default.destination_cidr_block == "0.0.0.0/0" &&
+      aws_route.data_default.route_table_id == aws_route_table.data.id &&
+      aws_route.data_default.network_interface_id == aws_instance.nat.primary_network_interface_id
     )
-    error_message = "Both private app subnets must use the single shared NAT instance."
+    error_message = "The private app and data subnets must use the single shared NAT instance."
   }
 
   assert {
     condition = (
-      length(aws_vpc_security_group_ingress_rule.nat_app) == 4 &&
+      length(aws_vpc_security_group_ingress_rule.nat_app) == 8 &&
+      toset([for rule in aws_vpc_security_group_ingress_rule.nat_app : rule.cidr_ipv4]) == toset(concat(
+        [for subnet in aws_subnet.app : subnet.cidr_block], [for subnet in aws_subnet.data : subnet.cidr_block]
+      )) &&
       alltrue([
         for rule in aws_vpc_security_group_ingress_rule.nat_app :
-        contains([for subnet in aws_subnet.app : subnet.cidr_block], rule.cidr_ipv4) &&
         rule.ip_protocol == "tcp" &&
         rule.from_port == rule.to_port && contains([80, 443], rule.from_port)
-      ])
+      ]) &&
+      alltrue([for subnet in concat(values(aws_subnet.app), values(aws_subnet.data)) : strcontains(aws_instance.nat.user_data, subnet.cidr_block)])
     )
-    error_message = "The NAT instance must only accept web traffic from the private app subnets."
+    error_message = "The NAT instance must only accept and translate web traffic from the private app and data subnets."
   }
 }

@@ -11,7 +11,7 @@ iptables -P FORWARD DROP
 iptables -F FORWARD
 iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-for cidr in ${app_cidrs}; do
+for cidr in ${source_cidrs}; do
   iptables -A FORWARD -s "$cidr" -o "$interface" -p tcp \
     -m multiport --dports 80,443 -m conntrack --ctstate NEW -j ACCEPT
 

@@ -18,10 +18,14 @@ was_secret_name = "aiops/was"
 # 서울 ACM 인증서 발급 전에는 아래 주석을 해제한다.
 # was_https_enabled = false
 
-# PostgreSQL과 PgBouncer용 AMI를 각각 준비한 뒤 지정한다.
-storage_ami_ids               = null
+# ECR의 tripadvisor/postgres · tripadvisor/pgbouncer에 게시된 이미지 다이제스트를 지정한다. README의 Storage 절 참고.
+# storage_images = {
+#   postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#   pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+# }
+storage_images                = null
 postgres_data_volume_size_gib = 20
-# storage_ami_ids를 지정하면 WAS의 DB_URL은 PgBouncer 사설 주소와 이 DB 이름으로 만들어지고 시크릿에서 읽지 않는다.
+# storage_images를 지정하면 이 이름의 DB가 첫 초기화 때 만들어지고, WAS의 DB_URL은 PgBouncer 사설 주소와 이 DB 이름으로 만들어져 시크릿에서 읽지 않는다.
 was_db_name = "tripadvisor"
 
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.

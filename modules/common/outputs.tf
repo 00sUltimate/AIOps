@@ -7,6 +7,7 @@ output "security_group_ids" {
     aws_vpc_security_group_ingress_rule.internal,
     aws_vpc_security_group_egress_rule.internal,
     aws_vpc_security_group_egress_rule.app_web,
+    aws_vpc_security_group_egress_rule.data_web,
   ]
 }
 

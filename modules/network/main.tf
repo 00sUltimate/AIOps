@@ -14,6 +14,7 @@ locals {
   scale_out_zone_id  = local.zone_ids[1]
   zones              = { for index, zone_id in local.zone_ids : zone_id => index }
   app_cidrs          = { for zone_id, index in local.zones : zone_id => cidrsubnet(var.vpc_cidr, 8, 16 + index) }
+  data_cidrs         = { for zone_id, index in local.zones : zone_id => cidrsubnet(var.vpc_cidr, 8, 32 + index) }
 }
 
 resource "aws_vpc" "this" {

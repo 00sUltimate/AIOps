@@ -53,12 +53,12 @@ variable "app_image_tag" {
   default     = null
 }
 
-variable "storage_ami_ids" {
+variable "storage_images" {
   type = object({
     postgres  = string
     pgbouncer = string
   })
-  description = "Prepared AMIs for the data hosts. Null skips data host and volume creation."
+  description = "ECR digests of tripadvisor/postgres and tripadvisor/pgbouncer. Null skips data host and volume creation."
   default     = null
 }
 

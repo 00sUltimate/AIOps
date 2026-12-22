@@ -35,6 +35,15 @@
 
 bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-terraform-plan`, `aiops-terraform-apply`)은 선택 사항이며 현재 `deploy.yml`은 쓰지 않는다. 상태 버킷과 잠금 테이블이 이미 있으면 bootstrap 워크플로 없이도 env 배포가 가능하다. 기본값 `github_actions = null`은 IAM 리소스를 만들지 않는다. 이미 만든 OIDC 구성을 나중에 제거할 때는 워크플로를 중지하고 공급자를 공유하는 다른 역할이 있는지 먼저 확인한다.
 
+### Storage 선행 조건
+
+`storage_images`를 지정하기 전에 아래를 준비한다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.
+
+- 서울 리전 ECR의 `tripadvisor/postgres`, `tripadvisor/pgbouncer` 저장소에 DockerSource 이미지를 게시하고 그 다이제스트를 입력한다.
+- 배포 키: Storage EC2 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories`, `ecr:DescribeImages`(plan의 이미지 확인), 준비 게이트의 `ec2:GetConsoleOutput`. 역할 · 인라인 정책 · 인스턴스 프로필 관리는 기존 `aiops-*` 역할 권한 범위에 든다.
+- WAS 시크릿에 `DB_USERNAME`, `DB_PASSWORD`가 있어야 한다(아래 WAS 릴리스 표).
+- Storage EC2는 Data 서브넷에서 NAT 인스턴스를 거쳐 80 · 443으로만 나간다. 컨테이너를 시작할 때마다 시크릿을 읽으므로 NAT가 멈추면 새 EC2의 부팅과 재부팅 · 컨테이너 재시작이 실패한다. 이미 실행 중인 컨테이너에는 영향이 없다.
+
 ## 변경 계획과 적용
 
 1. 상태 버킷과 잠금 테이블, 위 정적 키 secret을 먼저 준비한다. GitHub Actions 저장소 Variables에 `PROJECT_ACCOUNT`(12자리 문자열), `STATE_BUCKET`, `LOCK_TABLE`을 지정한다. Secret `TFVARS_JSON`에 검토한 환경 입력을 JSON 객체로 저장한다. 예제의 모든 환경 설정을 반영하고 `aws_account_id`, `region`은 반드시 명시한다. 운영 중인 설정을 일부 생략하면 기본값으로 되돌아갈 수 있다. 애플리케이션 비밀번호는 여기에 넣지 않는다.
@@ -47,9 +56,10 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 
 같은 화면에서 destroy만 선택하면 `terraform plan -destroy`로 삭제 계획만 만들고 끝난다. 요약 제목에 `DESTROY`가 표시된다. destroy와 apply를 함께 선택하면 일반 적용과 같이 `aiops-apply` 승인 뒤 삭제 계획을 다시 만들고, 지문과 main 커밋이 일치할 때만 삭제한다. 삭제 뒤에는 배포 후 확인을 건너뛴다.
 
-- 삭제 방지(`prevent_destroy`)가 걸린 리소스(PostgreSQL 데이터 볼륨, MongoDB 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
+- 삭제 방지(`prevent_destroy`)가 걸린 리소스(MongoDB 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
+- Storage의 PostgreSQL 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않는다.
 - ECS 태스크 정의는 `skip_destroy = true`라 삭제 뒤에도 태스크 정의 리비전이 AWS에 남는다.
-- 삭제 계획도 data source를 읽으므로 검토된 릴리스 이미지, WAS 시크릿, 인증서처럼 조회 대상이 먼저 사라졌으면 삭제 계획이 실패할 수 있다.
+- 삭제 계획도 data source를 읽으므로 검토된 릴리스 이미지, Storage 이미지, WAS 시크릿, 인증서처럼 조회 대상이 먼저 사라졌으면 삭제 계획이 실패할 수 있다.
 - bootstrap이 관리하는 상태 버킷과 잠금 테이블은 대상이 아니다.
 - push로 시작한 자동 릴리스 실행에서는 삭제를 거부한다.
 
@@ -82,9 +92,9 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 
 | 키 | 준비 조건 |
 | --- | --- |
-| `DB_URL` | `storage_ami_ids`를 지정해 Terraform이 PgBouncer를 만드는 구성에서는 시크릿에 넣지 않는다. 시크릿에 남아 있는 `DB_URL` 키는 무시된다. Terraform이 `jdbc:postgresql://<PgBouncer 사설 IP>:6432/<was_db_name>`을 태스크 환경 변수로 넣는다 (`was_db_name` 기본값 `tripadvisor`). 그렇지 않으면 태스크에서 접근 가능한 PostgreSQL JDBC 주소를 넣는다. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
-| `DB_USERNAME`, `DB_PASSWORD` | 대상 DB의 접속 계정. 첫 기동 전 Flyway 마이그레이션 권한과 백업을 점검한다. |
-| `DB_DIRECT_URL` | 시크릿 키가 아니다. `storage_ami_ids`를 지정한 구성에서만 Terraform이 `jdbc:postgresql://<PostgreSQL 사설 IP>:5432/<was_db_name>`을 태스크 환경 변수로 넣는다. 앱은 Flyway와 Spring Batch 메타데이터에만 이 직결 주소를 쓰고 계정은 `DB_USERNAME`, `DB_PASSWORD`를 그대로 쓴다. 그 밖의 구성에서는 주입하지 않으며 앱은 모두 `DB_URL`로 접속한다. |
+| `DB_URL` | `storage_images`를 지정해 Terraform이 PgBouncer를 만드는 구성에서는 시크릿에 넣지 않는다. 시크릿에 남아 있는 `DB_URL` 키는 무시된다. Terraform이 `jdbc:postgresql://<PgBouncer 사설 IP>:6432/<was_db_name>`을 태스크 환경 변수로 넣는다 (`was_db_name` 기본값 `tripadvisor`). 그렇지 않으면 태스크에서 접근 가능한 PostgreSQL JDBC 주소를 넣는다. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
+| `DB_USERNAME`, `DB_PASSWORD` | 대상 DB의 접속 계정. 첫 기동 전 Flyway 마이그레이션 권한과 백업을 점검한다. `storage_images`를 지정한 구성에서는 Storage EC2도 부팅 때 이 두 키를 읽어 데이터 볼륨의 첫 초기화 때 앱 계정(DB 소유자)을 만들고 PgBouncer 인증에 쓴다. 이름은 `postgres`, `replicator`, `pgmonitor`, `pgstats`가 아니어야 하고 줄바꿈을 넣지 않는다. 초기화 뒤에 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남아 PgBouncer 인증이 깨지므로 PostgreSQL 계정 비밀번호도 같은 값으로 바꿔야 한다. |
+| `DB_DIRECT_URL` | 시크릿 키가 아니다. `storage_images`를 지정한 구성에서만 Terraform이 `jdbc:postgresql://<PostgreSQL 사설 IP>:5432/<was_db_name>`을 태스크 환경 변수로 넣는다. 앱은 Flyway와 Spring Batch 메타데이터에만 이 직결 주소를 쓰고 계정은 `DB_USERNAME`, `DB_PASSWORD`를 그대로 쓴다. 그 밖의 구성에서는 주입하지 않으며 앱은 모두 `DB_URL`로 접속한다. |
 | `JWT_SECRET` | 백엔드가 요구하는 32바이트 이상의 임의 서명 키 |
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
 

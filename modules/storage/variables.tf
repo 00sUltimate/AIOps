@@ -9,20 +9,39 @@ variable "tags" {
   default     = {}
 }
 
-variable "ami_ids" {
+variable "images" {
   type = object({
     postgres  = string
     pgbouncer = string
   })
-  description = "Prepared Linux x86_64 AMIs for PostgreSQL and PgBouncer. Null leaves storage disabled."
+  description = "ECR digests of tripadvisor/postgres and tripadvisor/pgbouncer. Null leaves storage disabled."
   default     = null
 
   validation {
-    condition = var.ami_ids == null ? true : alltrue([
-      for ami in values(var.ami_ids) : can(regex("^ami-([0-9a-f]{8}|[0-9a-f]{17})$", ami))
+    condition = var.images == null ? true : alltrue([
+      for digest in values(var.images) : can(regex("^sha256:[0-9a-f]{64}$", digest))
     ])
-    error_message = "Both PostgreSQL and PgBouncer must have valid AMI IDs."
+    error_message = "Both PostgreSQL and PgBouncer images must be SHA-256 digests such as sha256:<64 hex>."
   }
+}
+
+variable "region" {
+  type        = string
+  description = "AWS region of the data hosts, their secret and their ECR repositories"
+}
+
+variable "was_secret_name" {
+  type        = string
+  description = "Secrets Manager JSON secret whose DB_USERNAME and DB_PASSWORD become the app database account"
+  default     = "aiops/was"
+  nullable    = false
+}
+
+variable "db_name" {
+  type        = string
+  description = "Application database created on first initialization and served through PgBouncer"
+  default     = "tripadvisor"
+  nullable    = false
 }
 
 variable "data_subnet_id" {
