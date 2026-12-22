@@ -26,6 +26,7 @@ module "compute" {
   was_secret_name              = var.was_secret_name
   was_db_url                   = module.storage.pgbouncer_endpoint == null ? null : "jdbc:postgresql://${module.storage.pgbouncer_endpoint.host}:${module.storage.pgbouncer_endpoint.port}/${var.was_db_name}"
   was_db_direct_url            = module.storage.postgres_endpoint == null ? null : "jdbc:postgresql://${module.storage.postgres_endpoint.host}:${module.storage.postgres_endpoint.port}/${var.was_db_name}"
+  was_redis_endpoint           = length(module.redis) == 0 ? null : { host = module.redis[0].private_ip, port = 6379 }
   was_https_enabled            = coalesce(var.was_https_enabled, var.was_release != null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
   app_health_path              = var.app_health_path
@@ -65,6 +66,24 @@ module "storage" {
   postgres_data_volume_size_gib = var.postgres_data_volume_size_gib
 }
 
+# 준비 확인은 인증을 거친 PING 이어야 비밀번호가 반영된 서버로 본다.
+module "redis" {
+  count  = var.redis_image_digest == null ? 0 : 1
+  source = "../modules/container_host"
+
+  name              = "redis"
+  tags              = var.tags
+  region            = var.region
+  subnet_id         = module.network.storage_placement.data_subnet_id
+  security_group_id = module.common.security_group_ids.redis
+  instance_type     = "t3.micro"
+  image             = { repository = "tripadvisor/redis", digest = var.redis_image_digest }
+  secret_name       = var.redis_secret_name
+  secret_env        = { REDIS_PASSWORD = "REDIS_PASSWORD" }
+  ready_command     = "docker exec redis sh -c 'REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping' | grep -qx PONG"
+  boot_generation   = var.redis_boot_generation
+}
+
 module "observability" {
   source = "../modules/observability"
 
@@ -80,8 +99,9 @@ module "observability" {
 module "common" {
   source = "../modules/common"
 
-  name     = var.name
-  tags     = var.tags
-  vpc_id   = module.network.vpc_id
-  app_port = var.app_port
+  name          = var.name
+  tags          = var.tags
+  vpc_id        = module.network.vpc_id
+  app_port      = var.app_port
+  redis_enabled = var.redis_image_digest != null
 }

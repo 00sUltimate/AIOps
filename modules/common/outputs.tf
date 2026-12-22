@@ -1,5 +1,5 @@
 output "security_group_ids" {
-  description = "Security group IDs keyed by workload (alb, app, pgbouncer, postgres)"
+  description = "Security group IDs keyed by workload (alb, app, pgbouncer, postgres, and redis when enabled)"
   value       = { for workload, group in aws_security_group.this : workload => group.id }
 
   depends_on = [

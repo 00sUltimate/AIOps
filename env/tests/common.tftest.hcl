@@ -83,3 +83,30 @@ run "common_security" {
     error_message = "The app instance profile must use the EC2 role with the Systems Manager core policy."
   }
 }
+
+run "common_security_with_redis" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name          = "aiops"
+    vpc_id        = "vpc-0123456789abcdef0"
+    redis_enabled = true
+  }
+
+  assert {
+    condition = (
+      toset(keys(output.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres", "redis"]) &&
+      aws_vpc_security_group_ingress_rule.internal["app_to_redis"].referenced_security_group_id == output.security_group_ids.app &&
+      aws_vpc_security_group_ingress_rule.internal["app_to_redis"].security_group_id == output.security_group_ids.redis &&
+      aws_vpc_security_group_ingress_rule.internal["app_to_redis"].from_port == 6379 &&
+      aws_vpc_security_group_ingress_rule.internal["app_to_redis"].to_port == 6379 &&
+      aws_vpc_security_group_egress_rule.internal["app_to_redis"].security_group_id == output.security_group_ids.app &&
+      aws_vpc_security_group_egress_rule.internal["app_to_redis"].referenced_security_group_id == output.security_group_ids.redis &&
+      length([for rule in aws_vpc_security_group_ingress_rule.internal : rule if rule.security_group_id == output.security_group_ids.redis]) == 1 &&
+      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.redis]) == toset(["redis-80", "redis-443"])
+    )
+    error_message = "Redis must accept 6379 only from the app and reach the web only on TCP 80 and 443."
+  }
+}

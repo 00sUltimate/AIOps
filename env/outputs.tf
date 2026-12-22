@@ -42,6 +42,11 @@ output "storage" {
   }
 }
 
+output "redis" {
+  description = "Private Redis address and port for the app, null while disabled"
+  value       = length(module.redis) == 0 ? null : { host = module.redis[0].private_ip, port = 6379 }
+}
+
 output "observability" {
   description = "WAS probe target and monitoring host for Session Manager"
   value = {

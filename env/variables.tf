@@ -74,6 +74,36 @@ variable "storage_boot_generation" {
   }
 }
 
+variable "redis_image_digest" {
+  type        = string
+  description = "ECR digest of tripadvisor/redis. Null skips the Redis host, its security group and the WAS Redis settings."
+  default     = null
+
+  validation {
+    condition     = var.redis_image_digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", var.redis_image_digest))
+    error_message = "redis_image_digest must be a SHA-256 digest such as sha256:<64 hex>."
+  }
+}
+
+variable "redis_secret_name" {
+  type        = string
+  description = "Secrets Manager JSON secret whose REDIS_PASSWORD the Redis host requires at start"
+  default     = "aiops/data"
+  nullable    = false
+}
+
+variable "redis_boot_generation" {
+  type        = number
+  description = "Raise to replace the Redis host after a failed boot. The cache starts empty."
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.redis_boot_generation >= 0 && floor(var.redis_boot_generation) == var.redis_boot_generation
+    error_message = "redis_boot_generation must be a non-negative integer."
+  }
+}
+
 variable "postgres_data_volume_size_gib" {
   type        = number
   description = "Size of the persistent PostgreSQL data volume in GiB"
