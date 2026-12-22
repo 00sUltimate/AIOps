@@ -227,15 +227,75 @@ run "common_security_with_monitoring" {
   variables {
     name               = "aiops"
     vpc_id             = "vpc-0123456789abcdef0"
+    redis_enabled      = true
+    nginx_enabled      = true
+    mongodb_enabled    = true
+    monitoring_enabled = true
+  }
+
+  assert {
+    condition = (
+      {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        if rule.referenced_security_group_id == output.security_group_ids.monitoring
+        } == {
+        monitoring_to_app            = "${output.security_group_ids.app}:tcp:8081-8081"
+        monitoring_to_mongodb        = "${output.security_group_ids.mongodb}:tcp:9216-9216"
+        monitoring_to_mongodb_node   = "${output.security_group_ids.mongodb}:tcp:9100-9100"
+        monitoring_to_nginx          = "${output.security_group_ids.nginx}:tcp:9113-9113"
+        monitoring_to_nginx_node     = "${output.security_group_ids.nginx}:tcp:9100-9100"
+        monitoring_to_pgbouncer      = "${output.security_group_ids.pgbouncer}:tcp:9127-9127"
+        monitoring_to_pgbouncer_node = "${output.security_group_ids.pgbouncer}:tcp:9100-9100"
+        monitoring_to_postgres       = "${output.security_group_ids.postgres}:tcp:9187-9187"
+        monitoring_to_postgres_node  = "${output.security_group_ids.postgres}:tcp:9100-9100"
+        monitoring_to_redis          = "${output.security_group_ids.redis}:tcp:9121-9121"
+        monitoring_to_redis_node     = "${output.security_group_ids.redis}:tcp:9100-9100"
+      } &&
+      {
+        for name, rule in aws_vpc_security_group_egress_rule.internal : name =>
+        "${rule.security_group_id}->${rule.referenced_security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        } == {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+      }
+    )
+    error_message = "The monitoring host must reach exactly the eleven metrics ports, on both endpoints of every connection."
+  }
+
+  # 키가 바뀌면 배포된 규칙이 삭제 · 재생성된다. 모니터링으로 들어가는 규칙도 아직 없다.
+  assert {
+    condition = (
+      toset([for name in output.internal_connections : name if !startswith(name, "monitoring_to_")]) == toset([
+        "alb_to_app", "app_to_nginx_pgbouncer", "app_to_nginx_postgres", "app_to_nginx_redis", "app_to_pgbouncer", "app_to_postgres",
+        "app_to_redis", "nginx_to_pgbouncer", "nginx_to_postgres", "nginx_to_redis", "pgbouncer_to_postgres",
+      ]) &&
+      length([for rule in aws_vpc_security_group_ingress_rule.internal : rule if rule.security_group_id == output.security_group_ids.monitoring]) == 0 &&
+      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.monitoring]) == toset(["monitoring-80", "monitoring-443"])
+    )
+    error_message = "Monitoring must keep the existing rules, accept no connection yet and reach only the web beyond the metrics ports."
+  }
+}
+
+run "common_security_with_monitoring_alone" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name               = "aiops"
+    vpc_id             = "vpc-0123456789abcdef0"
     monitoring_enabled = true
   }
 
   assert {
     condition = (
       toset(keys(output.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres", "monitoring"]) &&
-      toset(output.internal_connections) == toset(["alb_to_app", "app_to_pgbouncer", "app_to_postgres", "pgbouncer_to_postgres"]) &&
-      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.monitoring]) == toset(["monitoring-80", "monitoring-443"])
+      toset(output.internal_connections) == toset([
+        "alb_to_app", "app_to_pgbouncer", "app_to_postgres", "pgbouncer_to_postgres", "monitoring_to_app",
+        "monitoring_to_pgbouncer", "monitoring_to_pgbouncer_node", "monitoring_to_postgres", "monitoring_to_postgres_node",
+      ])
     )
-    error_message = "The monitoring host must accept no connection yet and reach only the web on TCP 80 and 443."
+    error_message = "A disabled workload must have no metrics rule."
   }
 }

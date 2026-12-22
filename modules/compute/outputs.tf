@@ -32,6 +32,12 @@ output "service_name" {
   value       = one(aws_ecs_service.app[*].name)
 }
 
+# 리소스 속성을 읽으면 모니터링 호스트의 생성이 ECS 서비스의 안정화를 기다린다. 이름은 ecs.tf 와 같아야 한다.
+output "was_service" {
+  description = "ECS cluster and service names built from the inputs alone, null while the runtime is disabled"
+  value       = local.deploy_app ? { cluster = "${var.name}-was", service = "${var.name}-was" } : null
+}
+
 output "task_definition_arn" {
   description = "Expected task definition revision even if ECS falls back to an older revision"
   value       = one(aws_ecs_task_definition.app[*].arn)

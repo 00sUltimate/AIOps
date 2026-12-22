@@ -29,6 +29,7 @@ jobs:
           python3 -B -m unittest discover -s scripts
           python3 -B -m unittest discover -s modules/storage -p 'test_*.py'
           python3 -B -m unittest discover -s modules/container_host -p 'test_*.py'
+          python3 -B -m unittest discover -s modules/observability -p 'test_*.py'
       - name: Check Terraform formatting
         run: terraform fmt -check -recursive
       - name: Validate bootstrap

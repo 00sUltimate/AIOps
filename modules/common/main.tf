@@ -15,8 +15,16 @@ locals {
 
   web_ports = toset(["80", "443"])
 
+  # 수집기를 켜지 않은 호스트에도 연다. 듣는 프로세스가 없으면 닿을 것이 없다.
+  exporter_ports = { postgres = 9187, pgbouncer = 9127, redis = 9121, nginx = 9113, mongodb = 9216 }
+  scrape_connections = merge(
+    { monitoring_to_app = { source = "monitoring", destination = "app", port = 8081 } },
+    { for workload, port in local.exporter_ports : "monitoring_to_${workload}" => { source = "monitoring", destination = workload, port = port } },
+    { for workload in keys(local.exporter_ports) : "monitoring_to_${workload}_node" => { source = "monitoring", destination = workload, port = 9100 } },
+  )
+
   # 각 연결은 출발지 egress와 목적지 ingress에 같은 포트를 적용한다.
-  all_connections = {
+  all_connections = merge(local.scrape_connections, {
     alb_to_app = {
       source      = "alb"
       destination = "app"
@@ -73,7 +81,7 @@ locals {
       destination = "redis"
       port        = 6379
     }
-  }
+  })
   # nginx_exclusive면 앱에서 나가는 내부 연결은 Nginx로 가는 것만 남긴다.
   internal_connections = {
     for name, connection in local.all_connections : name => connection
