@@ -73,26 +73,33 @@ class ReviewTests(unittest.TestCase):
     tfvars = json.dumps({"aws_account_id": "123456789012", "region": "ap-northeast-2",
                          "existing_ecr_repository_name": "tripadvisor/was-api", "app_health_path": "/healthz"})
 
-    def run_main(self, mode, reviewed):
+    digest = deploy.fingerprint(base, ["bucket=s", "dynamodb_table=l", "region=ap-northeast-2",
+                                       'allowed_account_ids=["123456789012"]'])
+
+    def run_main(self, mode, reviewed, extra=None):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         env = {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch",
                "PROJECT_ACCOUNT": "123456789012", "TFVARS_JSON": self.tfvars,
                "STATE_BUCKET": "s", "LOCK_TABLE": "l", "GITHUB_SHA": "main-1", "REVIEWED_DIGEST": reviewed,
-               "GITHUB_STEP_SUMMARY": f"{directory.name}/summary", "GITHUB_OUTPUT": f"{directory.name}/output"}
+               "GITHUB_STEP_SUMMARY": f"{directory.name}/summary", "GITHUB_OUTPUT": f"{directory.name}/output",
+               **(extra or {})}
+        self.summary = Path(env["GITHUB_STEP_SUMMARY"])
         protection = json.dumps({"protection_rules": [{"type": "required_reviewers", "reviewers": [{"id": 5}]}]})
         calls = []
 
         def terraform(*args, capture=False):
-            calls.append(args[0])
-            return json.dumps(self.base) if args[0] == "show" else ""
+            calls.append(args)
+            return json.dumps(self.base) if args[0] == "show" else "{}"
 
         def gh(command, text):
             return protection if command[-1].endswith("aiops-apply") else "main-1\n"
 
         out = io.StringIO()
         with patch.dict("os.environ", env), patch.object(deploy, "terraform", terraform), \
-                patch.object(deploy.subprocess, "check_output", gh), contextlib.redirect_stdout(out):
+                patch.object(deploy.subprocess, "check_output", gh), \
+                patch.object(deploy, "verify", lambda compute: calls.append(("verify",))), \
+                contextlib.redirect_stdout(out):
             try:
                 deploy.main(mode)
             except SystemExit as error:
@@ -112,7 +119,44 @@ class ReviewTests(unittest.TestCase):
         output, calls, error = self.run_main("apply", "stale")
         self.assertEqual(str(error), "Plan changed. Start a new review.")
         self.assertIn(line, output)
-        self.assertNotIn("apply", calls)
+        self.assertNotIn("apply", [c[0] for c in calls])
+
+    def test_destroy_plan(self):
+        for extra, destroy in [({}, False), ({"DESTROY": ""}, False), ({"DESTROY": "false"}, False),
+                               ({"DESTROY": "true"}, True)]:
+            with self.subTest(extra):
+                _, calls, error = self.run_main("plan", "", extra)
+                self.assertIsNone(error)
+                plan = next(c for c in calls if c[0] == "plan")
+                self.assertEqual("-destroy" in plan, destroy)
+                # 일반 계획의 요약은 변경 전과 바이트 단위로 같아야 한다.
+                title = "## Terraform DESTROY main-1" if destroy else "## Terraform main-1"
+                self.assertEqual(self.summary.read_text(), f"{title}\n\nPlan SHA-256 `{self.digest}`\n\n")
+
+    def test_destroy_apply(self):
+        for value, destroy in [("false", False), ("true", True)]:
+            with self.subTest(value):
+                _, calls, error = self.run_main("apply", self.digest, {"DESTROY": value})
+                self.assertIsNone(error)
+                names = [c[0] for c in calls]
+                self.assertEqual("-destroy" in calls[names.index("plan")], destroy)
+                self.assertIn("apply", names)
+                # 삭제 뒤에는 compute 출력이 없어 확인하지 않는다.
+                self.assertEqual("verify" in names, not destroy)
+        _, calls, error = self.run_main("apply", "stale", {"DESTROY": "true"})
+        self.assertEqual(str(error), "Plan changed. Start a new review.")
+        self.assertNotIn("apply", [c[0] for c in calls])
+
+    def test_destroy_rejected(self):
+        cases = [({"DESTROY": "true", "GITHUB_EVENT_NAME": "push"}, "Destroy needs a manual run."),
+                 ({"DESTROY": "yes"}, "Set DESTROY to true or false."),
+                 ({"DESTROY": "True"}, "Set DESTROY to true or false.")]
+        for extra, message in cases:
+            for mode in ("plan", "apply"):
+                with self.subTest(extra=extra, mode=mode):
+                    _, calls, error = self.run_main(mode, self.digest, extra)
+                    self.assertEqual(str(error), message)
+                    self.assertEqual(calls, [])
 
     def test_rejects_stale_ref(self):
         with self.assertRaises(SystemExit):
