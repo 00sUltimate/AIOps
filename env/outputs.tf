@@ -58,10 +58,11 @@ output "mongodb" {
 }
 
 output "observability" {
-  description = "WAS probe target and monitoring host for Session Manager"
+  description = "Monitoring host for Session Manager and its private address, null while disabled, and whether it runs Alertmanager"
   value = {
-    instance_id = module.observability.instance_id
-    probe_url   = module.observability.probe_url
+    instance_id          = module.observability.instance_id
+    private_ip           = module.observability.private_ip
+    alertmanager_enabled = module.observability.alertmanager_enabled
   }
 }
 

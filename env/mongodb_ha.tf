@@ -18,7 +18,7 @@ module "mongodb_ha" {
   data_subnet_id        = module.network.primary.data_subnet_id
   data_az               = module.network.primary.data_subnet_availability_zone
   app_security_group_id = module.common.security_group_ids.app
-  monitoring_enabled    = var.observability_enabled
+  monitoring_enabled    = var.observability_images != null
   monitoring_sg_id      = module.observability.monitoring_sg_id
 }
 

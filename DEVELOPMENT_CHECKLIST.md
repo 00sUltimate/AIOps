@@ -57,10 +57,9 @@
 
 ## 6. Observability
 
-- [x] 기본 AZ의 사설 EC2에 Blackbox Exporter, Prometheus, Grafana를 배치하는 코드를 작성한다.
-- [x] 임시 WAS의 `/health` 성공 여부와 응답 시간을 수집하고 대시보드에 표시하도록 구성한다.
-- [x] 로컬에서 모니터링 배치, 수집 설정, 시작 스크립트 문법을 검증한다.
-- [ ] AWS 배포 후 Session Manager로 접속해 임시 WAS의 정상 응답과 실패를 대시보드에서 검증한다.
+- [x] 기본 AZ의 사설 EC2에서 DockerSource의 Prometheus, Alertmanager, Grafana 이미지를 다이제스트로 실행하는 코드를 작성한다.
+- [x] 로컬에서 모니터링 배치와 시작 스크립트를 검증한다.
+- [ ] AWS 배포 후 Session Manager로 접속해 세 컨테이너의 상태를 검증한다.
 - [ ] 인프라와 DB의 지표 수집을 구성한다.
 - [ ] 기준 부하와 장애 상황을 만들어 수집 지표와 경보를 확인한다.
 - [ ] 수집한 지표를 AI 분석에 전달하고 이상 탐지 결과를 확인한다.
@@ -70,7 +69,7 @@
 
 - [x] PR과 main push에서 Terraform fmt, bootstrap·env validate, 다섯 모듈의 모의 테스트를 실행하도록 구성한다.
 - [ ] 백엔드 레포에서 PR 시 애플리케이션 테스트가 실행되는지 확인한다.
-- [x] 기존 ECR을 조회하고 WAS와 모니터링이 동일한 상태 검사 경로를 사용하도록 구성한다.
+- [x] 기존 ECR을 조회하고 WAS가 설정한 상태 검사 경로를 사용하도록 구성한다.
 - [x] bootstrap에 plan과 apply용 선택적 OIDC 역할 정의를 둔다. 현재 `deploy.yml`은 정적 키로 인증하며 이 역할을 쓰지 않는다.
 - [ ] GitHub 환경 보호 및 실제 AWS 인증을 확인한다.
 - [x] 버전별 WAS 이미지 검증과 승인형 ECS 배포 경로를 구현한다.

@@ -208,11 +208,49 @@ variable "postgres_data_volume_size_gib" {
   nullable    = false
 }
 
-variable "observability_enabled" {
-  type        = bool
-  description = "Deploy WAS monitoring after the Compute runtime is enabled"
-  default     = false
-  nullable    = false
+variable "observability_images" {
+  type = object({
+    prometheus   = string
+    alertmanager = string
+    grafana      = string
+  })
+  description = "ECR digests of tripadvisor/prometheus, tripadvisor/alertmanager and tripadvisor/grafana. Null skips the monitoring host and its security group. Changing one replaces the host and its local metrics."
+  default     = null
+
+  validation {
+    condition = var.observability_images == null ? true : alltrue([
+      for digest in values(var.observability_images) : can(regex("^sha256:[0-9a-f]{64}$", digest))
+    ])
+    error_message = "observability_images must be SHA-256 digests such as sha256:<64 hex>."
+  }
+}
+
+variable "alertmanager_webhook_url" {
+  type        = string
+  description = "Webhook URL that receives alerts. It is written into the user data, so never put a secret in it. Alertmanager runs only with both this and alertmanager_webhook_secret."
+  default     = null
+
+  validation {
+    condition     = var.alertmanager_webhook_url == null ? true : can(regex("^https?://[^[:space:]]+$", var.alertmanager_webhook_url))
+    error_message = "alertmanager_webhook_url must be an http(s) URL without whitespace."
+  }
+}
+
+variable "alertmanager_webhook_secret" {
+  type = object({
+    name = string
+    key  = string
+  })
+  description = "Name of the Secrets Manager JSON secret holding the webhook bearer token, and the key of the token in it"
+  default     = null
+
+  validation {
+    condition = var.alertmanager_webhook_secret == null ? true : (
+      can(regex("^[a-zA-Z0-9/_+=.@-]{1,512}$", var.alertmanager_webhook_secret.name)) &&
+      can(regex("^[A-Za-z_][A-Za-z0-9_]*$", var.alertmanager_webhook_secret.key))
+    )
+    error_message = "alertmanager_webhook_secret needs a Secrets Manager secret name and a shell-style key name."
+  }
 }
 
 variable "existing_ecr_repository_name" {

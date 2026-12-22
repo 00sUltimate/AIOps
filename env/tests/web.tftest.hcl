@@ -53,7 +53,6 @@ variables {
   network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
   existing_ecr_repository_name  = "tripadvisor/was-api"
   was_release                   = null
-  observability_enabled         = false
 }
 
 run "web_disabled_by_default" {

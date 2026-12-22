@@ -23,7 +23,6 @@ variables {
   app_image_tag                 = null
   was_release                   = null
   existing_ecr_repository_name  = null
-  observability_enabled         = false
 }
 
 run "redis_disabled_by_default" {

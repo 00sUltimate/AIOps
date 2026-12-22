@@ -15,14 +15,14 @@ modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이
 modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB에 사용)
 modules/redis_ha       단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
 modules/mongodb_ha     단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
-modules/observability  Prometheus · Grafana
+modules/observability  Prometheus · Alertmanager · Grafana를 실행하는 사설 EC2 한 대 (선택)
 modules/web            기존 S3 웹 번들용 CloudFront · www 별칭 · /api/* 전달 (선택)
 ```
 
-`network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드, WAS 헬스 체크용 `observability` 코드가 준비되어 있다.
+`network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드, 모니터링 호스트 `observability` 코드가 준비되어 있다.
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
-임시 WAS를 배포한 뒤 [WAS 모니터링 절차](docs/was-monitoring.md)에 따라 상태를 확인한다.
+모니터링 호스트를 켜고 접속하는 방법은 [모니터링 호스트](docs/was-monitoring.md)를 참고한다.
 Redis 모의 환경은 [Redis HA 구성 및 장애 훈련](modules/redis_ha/README.md)을 참고한다.
 MongoDB 모의 환경은 [Replica Set 구성과 볼륨 복구](modules/mongodb_ha/README.md)를 참고한다.
 

@@ -1,16 +1,17 @@
 locals {
   all_security_groups = {
-    alb       = "Public application load balancer"
-    app       = "Application workloads in private subnets"
-    pgbouncer = "PostgreSQL connection pooler"
-    postgres  = "Private PostgreSQL database"
-    redis     = "Private Redis cache"
-    nginx     = "Single entry to the data tier"
-    mongodb   = "Private MongoDB store of the core"
+    alb        = "Public application load balancer"
+    app        = "Application workloads in private subnets"
+    pgbouncer  = "PostgreSQL connection pooler"
+    postgres   = "Private PostgreSQL database"
+    redis      = "Private Redis cache"
+    nginx      = "Single entry to the data tier"
+    mongodb    = "Private MongoDB store of the core"
+    monitoring = "Monitoring host accessed through Session Manager"
   }
-  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled, mongodb = var.mongodb_enabled }
+  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled, mongodb = var.mongodb_enabled, monitoring = var.monitoring_enabled }
   security_groups    = { for workload, description in local.all_security_groups : workload => description if lookup(local.optional_workloads, workload, true) }
-  data_workloads     = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx", "mongodb"])
+  web_workloads      = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx", "mongodb", "monitoring"])
 
   web_ports = toset(["80", "443"])
 
@@ -131,10 +132,10 @@ resource "aws_vpc_security_group_egress_rule" "app_web" {
   to_port           = tonumber(each.key)
 }
 
-# 데이터 호스트는 부팅 때 NAT를 거쳐 패키지 · 이미지 · AWS API를 받는다.
+# 데이터 호스트와 모니터링 호스트는 부팅 때 NAT를 거쳐 패키지 · 이미지 · AWS API를 받는다.
 resource "aws_vpc_security_group_egress_rule" "data_web" {
   for_each = {
-    for rule in setproduct(local.data_workloads, local.web_ports) :
+    for rule in setproduct(local.web_workloads, local.web_ports) :
     "${rule[0]}-${rule[1]}" => { workload = rule[0], port = tonumber(rule[1]) }
   }
 

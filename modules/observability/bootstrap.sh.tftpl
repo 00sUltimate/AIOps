@@ -1,5 +1,25 @@
 #!/bin/bash
-set -euo pipefail
+set -Eeuo pipefail
+umask 077
+
+# 같은 apply 에서 NAT가 막 만들어졌으면 포워딩이 켜질 때까지 기다린다. 응답 코드와 상관없이 연결만 확인한다.
+reachable() { curl -sS -o /dev/null --max-time 5 https://api.ecr.${region}.amazonaws.com/; }
+for _ in $(seq 1 18); do
+  reachable && break
+  sleep 5
+done
+reachable
+
+# 일시 오류를 흡수한다. 4번 시도하고 사이에 5초 쉰다.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return 0
+    echo "Attempt $attempt failed: $1" >&2
+    sleep 5
+  done
+  "$@"
+}
 
 dnf install -y --setopt=retries=8 docker openssl
 if ! rpm -q amazon-ssm-agent >/dev/null; then
@@ -8,55 +28,77 @@ fi
 systemctl enable --now docker amazon-ssm-agent
 
 base=/opt/aiops-monitoring
-install -d -m 0755 "$base" "$base/dashboards"
-
-cat > "$base/prometheus.yml" <<'PROMETHEUS_CONFIG'
-${prometheus_config}
-PROMETHEUS_CONFIG
-
-cat > "$base/blackbox.yml" <<'BLACKBOX_CONFIG'
-${blackbox_config}
-BLACKBOX_CONFIG
-
-cat > "$base/grafana-datasource.yml" <<'DATASOURCE_CONFIG'
-${datasource_config}
-DATASOURCE_CONFIG
-
-cat > "$base/grafana-dashboards.yml" <<'DASHBOARDS_CONFIG'
-${dashboards_config}
-DASHBOARDS_CONFIG
-
-cat > "$base/dashboards/was-health.json" <<'WAS_DASHBOARD'
-${was_dashboard}
-WAS_DASHBOARD
+install -d -m 0755 "$base"
 
 # Create the password on the host and keep it out of user data and container environment variables.
 if [ ! -s "$base/grafana-admin-password" ]; then
-  (umask 077; openssl rand -hex 24 | tr -d '\n' > "$base/grafana-admin-password")
+  openssl rand -hex 24 | tr -d '\n' > "$base/grafana-admin-password"
 fi
 chown 472:0 "$base/grafana-admin-password"
 chmod 0400 "$base/grafana-admin-password"
 
-docker network create aiops-monitoring
+# 이미지의 실행 계정: Prometheus · Alertmanager 는 65534, Grafana 는 472.
+install -d -m 0755 /srv/monitoring /etc/monitoring /etc/monitoring/targets
+install -d -m 0700 -o 65534 -g 65534 /srv/monitoring/prometheus /srv/monitoring/alertmanager
+install -d -m 0700 -o 472 -g 0 /srv/monitoring/grafana
 
-docker run -d --name aiops-blackbox --network aiops-monitoring --restart unless-stopped \
-  -v "$base/blackbox.yml:/config/blackbox.yml:ro" \
-  prom/blackbox-exporter:v0.30.0 --config.file=/config/blackbox.yml
+# ECR 토큰을 루트 디스크에 남기지 않는다.
+export DOCKER_CONFIG=/run/aiops-monitoring/docker
+install -d -m 0700 /run/aiops-monitoring "$DOCKER_CONFIG"
+ecr_login() { aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${registry}; }
+retry ecr_login
+%{ for container in values(containers) ~}
+retry docker pull '${container.image}'
+%{ endfor ~}
+rm -rf "$DOCKER_CONFIG"
+unset DOCKER_CONFIG
 
-docker run -d --name aiops-prometheus --network aiops-monitoring --restart unless-stopped \
-  -v "$base/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
-  -v aiops-prometheus-data:/prometheus \
-  prom/prometheus:v3.13.6 --config.file=/etc/prometheus/prometheus.yml \
-  --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=7d --storage.tsdb.retention.size=2GB
+# 컨테이너는 이 네트워크에서 이름으로 서로를 찾는다. 이미지의 기본 주소가 그 이름이다.
+docker network inspect aiops-monitoring >/dev/null 2>&1 || docker network create aiops-monitoring
+%{ if webhook_secret_arn != null ~}
 
-docker run -d --name aiops-grafana --network aiops-monitoring --restart unless-stopped \
-  -p 127.0.0.1:3000:3000 \
-  -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password \
-  -e GF_USERS_ALLOW_SIGN_UP=false \
-  -e GF_ANALYTICS_REPORTING_ENABLED=false \
-  -v "$base/grafana-admin-password:/run/secrets/grafana-admin-password:ro" \
-  -v "$base/grafana-datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro" \
-  -v "$base/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/was.yml:ro" \
-  -v "$base/dashboards:/opt/aiops-dashboards:ro" \
-  -v aiops-grafana-data:/var/lib/grafana \
-  grafana/grafana:12.4.17
+cat >"$base/env_file.py" <<'PYTHON'
+${env_file}
+PYTHON
+cat >"$base/alertmanager.json" <<'JSON'
+${alertmanager_config}
+JSON
+cat >/usr/local/sbin/aiops-alertmanager-env <<'ENV'
+#!/bin/bash
+set -Eeuo pipefail
+umask 077
+install -d -m 0700 /run/aiops-monitoring
+aws secretsmanager get-secret-value --region ${region} --secret-id '${webhook_secret_arn}' \
+  --query SecretString --output text |
+  python3 /opt/aiops-monitoring/env_file.py /opt/aiops-monitoring/alertmanager.json >/run/aiops-monitoring/alertmanager.env
+ENV
+chmod 0700 /usr/local/sbin/aiops-alertmanager-env
+%{ endif ~}
+%{ for name, container in containers ~}
+
+cat >/etc/systemd/system/aiops-${name}.service <<'UNIT'
+[Unit]
+Description=${name} container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+%{ if name == "alertmanager" ~}
+ExecStartPre=/usr/local/sbin/aiops-alertmanager-env
+%{ endif ~}
+ExecStartPre=-/usr/bin/docker rm -f ${name}
+ExecStart=/usr/bin/docker run --rm --name ${name} --network aiops-monitoring --pull never --read-only --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=3 ${container.options} ${container.image}
+ExecStop=/usr/bin/docker stop -t 30 ${name}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+%{ endfor ~}
+
+systemctl daemon-reload
+# --now 의 시작 실패가 나머지 유닛의 시작을 막지 않게 한 번에 켠다.
+systemctl enable --now %{ for name in keys(containers) }aiops-${name}.service %{ endfor }

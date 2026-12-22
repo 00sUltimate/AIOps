@@ -35,7 +35,6 @@ run "disabled_by_default" {
     app_image_tag                = null
     was_release                  = null
     existing_ecr_repository_name = null
-    observability_enabled        = false
   }
   assert {
     condition     = length(module.redis_ha) == 0 && output.redis_ha == null && output.storage.postgres_endpoint.port == 5432
@@ -51,7 +50,6 @@ run "enabled_in_env" {
     app_image_tag                 = null
     was_release                   = null
     existing_ecr_repository_name  = null
-    observability_enabled         = false
     redis_ha = {
       ami_id     = "ami-0123456789abcdef0"
       secret_arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:redis-abcdef"

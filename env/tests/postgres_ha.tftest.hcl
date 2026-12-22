@@ -42,7 +42,6 @@ run "disabled_with_legacy_storage" {
     app_image_tag                = null
     was_release                  = null
     existing_ecr_repository_name = null
-    observability_enabled        = false
   }
   assert {
     condition = (

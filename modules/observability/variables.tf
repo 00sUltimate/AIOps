@@ -9,16 +9,19 @@ variable "tags" {
   default     = {}
 }
 
-variable "enabled" {
-  type        = bool
-  description = "Start the private monitoring host once the WAS application is enabled"
-  default     = false
-  nullable    = false
+variable "region" {
+  type        = string
+  description = "AWS region of the host, its ECR repositories and the webhook secret"
 }
 
-variable "vpc_id" {
-  type        = string
-  description = "VPC for the monitoring host security group"
+variable "images" {
+  type = object({
+    prometheus   = string
+    alertmanager = string
+    grafana      = string
+  })
+  description = "ECR digests of tripadvisor/prometheus, tripadvisor/alertmanager and tripadvisor/grafana. Null skips the monitoring host."
+  default     = null
 }
 
 variable "app_subnet_id" {
@@ -26,19 +29,22 @@ variable "app_subnet_id" {
   description = "Primary app private subnet for the monitoring host"
 }
 
-variable "alb_dns_name" {
+variable "security_group_id" {
   type        = string
-  description = "DNS name of the Compute WAS load balancer"
+  description = "Security group attached to the monitoring host, null while images is null"
 }
 
-variable "app_health_path" {
+variable "alertmanager_webhook_url" {
   type        = string
-  description = "HTTP path for application health checks"
-  default     = "/health"
-  nullable    = false
+  description = "URL Alertmanager posts alerts to. Alertmanager runs only with both this and alertmanager_webhook_secret."
+  default     = null
+}
 
-  validation {
-    condition     = length(var.app_health_path) <= 1024 && can(regex("^/[A-Za-z0-9_./-]*$", var.app_health_path))
-    error_message = "Use an absolute path such as /health or /healthz."
-  }
+variable "alertmanager_webhook_secret" {
+  type = object({
+    name = string
+    key  = string
+  })
+  description = "Secrets Manager JSON secret and its key holding the webhook bearer token. The host reads it at every Alertmanager start."
+  default     = null
 }
