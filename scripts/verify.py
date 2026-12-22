@@ -4,18 +4,38 @@ import re
 import subprocess
 import time
 
+# Terraform's stability wait can end before ECS marks the rollout COMPLETED, so poll for up to ~2 minutes.
+SERVICE_ATTEMPTS = 24
+
+
+def _found(response):
+    return not response.get("failures") and len(response.get("services", [])) == 1
+
+
+def _stable(service):
+    deployments = service.get("deployments", [])
+    return (len(deployments) == 1 and deployments[0]["status"] == "PRIMARY"
+            and deployments[0].get("rolloutState") == "COMPLETED"
+            and service["desiredCount"] >= 1
+            and service["runningCount"] == service["desiredCount"]
+            and service["pendingCount"] == 0)
+
+
+def _in_progress(response):
+    # A FAILED rollout will not recover by waiting, so only unfinished ones are retried.
+    if not _found(response):
+        return False
+    service = response["services"][0]
+    failed = any(d.get("rolloutState") == "FAILED" for d in service.get("deployments", []))
+    return not failed and not _stable(service)
+
 
 def check_service(response, revision):
-    services = response.get("services", [])
-    if response.get("failures") or len(services) != 1:
+    if not _found(response):
         raise SystemExit("ECS service not found.")
-    service = services[0]
+    service = response["services"][0]
     deployments = service.get("deployments", [])
-    if (len(deployments) != 1 or deployments[0]["status"] != "PRIMARY"
-            or deployments[0].get("rolloutState") != "COMPLETED"
-            or service["desiredCount"] < 1
-            or service["runningCount"] != service["desiredCount"]
-            or service["pendingCount"] != 0):
+    if not _stable(service):
         raise SystemExit("ECS deployment is not stable. Check service events.")
     if service["taskDefinition"] != revision or deployments[0]["taskDefinition"] != revision:
         raise SystemExit("Unexpected ECS revision. Check for a rollback before retrying.")
@@ -48,12 +68,17 @@ def verify(compute):
     if not compute["cluster_name"]:
         print("WAS disabled. Skipping ECS and ALB checks.")
         return
-    response = subprocess.check_output(
-        ["aws", "ecs", "describe-services", "--region", "ap-northeast-2",
-         "--cluster", compute["cluster_name"], "--services", compute["service_name"],
-         "--output", "json", "--no-cli-pager"], text=True
-    )
-    check_service(json.loads(response), compute["task_definition_arn"])
+    for attempt in range(SERVICE_ATTEMPTS):
+        response = json.loads(subprocess.check_output(
+            ["aws", "ecs", "describe-services", "--region", "ap-northeast-2",
+             "--cluster", compute["cluster_name"], "--services", compute["service_name"],
+             "--output", "json", "--no-cli-pager"], text=True
+        ))
+        if not _in_progress(response):
+            break
+        if attempt + 1 < SERVICE_ATTEMPTS:
+            time.sleep(5)
+    check_service(response, compute["task_definition_arn"])
     check_health(compute["alb_dns_name"], compute["health_path"])
     if compute.get("https_host"):
         check_health(compute["https_host"], compute["health_path"], https=True)

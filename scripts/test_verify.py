@@ -22,9 +22,10 @@ class VerifyTests(unittest.TestCase):
         verify({"cluster_name": None})
         aws.assert_not_called()
 
+    @patch("verify.time.sleep")
     @patch("verify.check_health")
     @patch("verify.subprocess.check_output", return_value=json.dumps(response("was:4")))
-    def test_rollback_is_not_success(self, aws, health):
+    def test_rollback_is_not_success(self, aws, health, sleep):
         config = {"cluster_name": "aiops", "service_name": "was", "task_definition_arn": "was:5",
                   "alb_dns_name": HOST, "health_path": "/healthz"}
         with self.assertRaisesRegex(SystemExit, "rollback"):
@@ -39,6 +40,63 @@ class VerifyTests(unittest.TestCase):
         for data in [incomplete, {"failures": [{}]}, {"services": []}]:
             with self.assertRaises(SystemExit):
                 check_service(data, "was:5")
+
+    CONFIG = {"cluster_name": "aiops", "service_name": "was", "task_definition_arn": "was:5",
+              "alb_dns_name": HOST, "health_path": "/healthz"}
+
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_missing_service_is_not_retried(self, aws, sleep):
+        for data in [{"services": []}, {"services": [], "failures": [{}]}]:
+            aws.reset_mock()
+            aws.return_value = json.dumps(data)
+            with self.assertRaisesRegex(SystemExit, "ECS service not found."):
+                verify(self.CONFIG)
+            aws.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_zero_desired_is_not_stable(self):
+        empty = response("was:5")
+        empty["services"][0].update(desiredCount=0, runningCount=0, pendingCount=0)
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            check_service(empty, "was:5")
+
+    @patch("verify.check_health")
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_waits_for_rollout(self, aws, sleep, health):
+        running = response("was:5")
+        running["services"][0]["deployments"][0]["rolloutState"] = "IN_PROGRESS"
+        old = response("was:5")
+        old["services"][0]["deployments"].append({"status": "ACTIVE", "rolloutState": "COMPLETED"})
+        aws.side_effect = [json.dumps(running), json.dumps(old), json.dumps(response("was:5"))]
+        verify(self.CONFIG)
+        self.assertEqual(aws.call_count, 3)
+        health.assert_called_once()
+
+    @patch("verify.check_health")
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_gives_up_when_rollout_never_completes(self, aws, sleep, health):
+        running = response("was:5")
+        running["services"][0]["deployments"][0]["rolloutState"] = "IN_PROGRESS"
+        aws.return_value = json.dumps(running)
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            verify(self.CONFIG)
+        self.assertEqual(aws.call_count, 24)
+        self.assertEqual(sleep.call_count, 23)
+        health.assert_not_called()
+
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_failed_rollout_is_not_retried(self, aws, sleep):
+        failed = response("was:5")
+        failed["services"][0]["deployments"][0]["rolloutState"] = "FAILED"
+        aws.return_value = json.dumps(failed)
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            verify(self.CONFIG)
+        aws.assert_called_once()
+        sleep.assert_not_called()
 
     @patch("verify.time.sleep")
     @patch("verify.subprocess.run")
