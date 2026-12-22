@@ -109,7 +109,11 @@ Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_im
 
 - 공개 레지스트리에서 받으므로 ECR 게시나 배포 키 권한 추가는 필요 없다. 다이제스트가 실제로 있는지는 plan이 확인하지 않는다. 틀리면 배포는 성공하고 수집기만 30초마다 pull을 다시 시도하므로 적용 뒤 EC2의 `systemctl status aiops-<수집기>-exporter`로 확인한다.
 - **`node` 다이제스트를 넣거나 바꾸거나 빼면 켜져 있는 세 EC2가 모두 교체된다.** 나머지는 자기 EC2만 교체하지만 `redis`는 Redis 주소가 바뀌어 Nginx EC2도 교체된다. 교체되는 동안 Nginx를 쓰는 WAS는 DB · Redis를 잃고(위 표), MongoDB도 중단된다. Redis 캐시는 비어서 시작하고 MongoDB 데이터와 사설 IP는 유지된다. 네 값을 한 번에 넣고 적용 시점을 정해 둔다.
-- 이미 `storage_exporter_images`를 쓰는 Storage EC2에는 `MetricsRole` · `MetricsTargets` 태그만 추가된다. 계획에서 두 Storage EC2가 교체가 아니라 제자리 변경(`~`)인지 확인한다.
+- 이미 `storage_exporter_images`를 쓰는 Storage에 이 버전을 처음 적용하면 켜 둔 수집기에 따라 결과가 다르다. 데이터 볼륨은 유지되지만 교체되는 동안 DB가 중단되므로 계획을 확인하고 적용 시점을 정해 둔다.
+  - `postgres`를 켰으면 수집기 서비스 정의가 바뀌어 PostgreSQL EC2가 교체되고, 새 주소를 받는 PgBouncer EC2도 교체된다.
+  - `pgbouncer`만, 또는 `node`와 함께 켰으면 PgBouncer EC2만 교체된다.
+  - 두 경우 모두 바뀐 주소가 Nginx EC2(켠 경우)의 교체와 WAS 작업 정의의 교체로 이어진다(위 표).
+  - `node`만 켰으면 `MetricsRole` · `MetricsTargets` 태그만 추가된다. 계획에서 두 Storage EC2가 교체가 아니라 제자리 변경(`~`)인지 확인한다.
 
 ## 변경 계획과 적용
 
