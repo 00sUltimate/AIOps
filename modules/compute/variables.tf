@@ -21,12 +21,12 @@ variable "public_subnet_ids" {
 
 variable "primary_app_subnet_id" {
   type        = string
-  description = "App subnet for the initial ECS worker"
+  description = "App subnet for the first-AZ ECS worker"
 }
 
 variable "scale_out_app_subnet_id" {
   type        = string
-  description = "App subnet for future ECS capacity"
+  description = "App subnet for the second-AZ ECS worker"
 }
 
 variable "alb_security_group_id" {

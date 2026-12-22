@@ -61,6 +61,16 @@ class VerifyTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "not stable"):
             check_service(empty, "was:5")
 
+    def test_running_must_equal_desired(self):
+        for desired in (2, 3):  # 3 은 밖에서 바꾼 수다.
+            data = response("was:5")
+            data["services"][0].update(desiredCount=desired, runningCount=desired)
+            check_service(data, "was:5")
+            for running in (1, desired + 1):  # 재균형 중에는 하나 더 떠 있다.
+                data["services"][0]["runningCount"] = running
+                with self.assertRaisesRegex(SystemExit, "not stable"):
+                    check_service(data, "was:5")
+
     @patch("verify.check_health")
     @patch("verify.time.sleep")
     @patch("verify.subprocess.check_output")
@@ -83,8 +93,8 @@ class VerifyTests(unittest.TestCase):
         aws.return_value = json.dumps(running)
         with self.assertRaisesRegex(SystemExit, "not stable"):
             verify(self.CONFIG)
-        self.assertEqual(aws.call_count, 24)
-        self.assertEqual(sleep.call_count, 23)
+        self.assertEqual(aws.call_count, 60)
+        self.assertEqual(sleep.call_count, 59)
         health.assert_not_called()
 
     @patch("verify.time.sleep")
