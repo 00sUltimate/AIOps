@@ -71,7 +71,8 @@ resource "aws_iam_role_policy" "was_execution" {
 }
 
 locals {
-  was_keys = ["DB_URL", "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"]
+  # DB_URL comes from either the environment or the secret, never both.
+  was_keys = concat(var.was_db_url == null ? ["DB_URL"] : [], ["DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"])
   was_startup = local.reviewed_was ? {
     secrets = [for key in local.was_keys : {
       name      = key

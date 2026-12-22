@@ -51,6 +51,7 @@ run "common_security" {
         } == {
         alb_to_app            = "${output.security_group_ids.alb}->${output.security_group_ids.app}:tcp:8081-8081"
         app_to_pgbouncer      = "${output.security_group_ids.app}->${output.security_group_ids.pgbouncer}:tcp:6432-6432"
+        app_to_postgres       = "${output.security_group_ids.app}->${output.security_group_ids.postgres}:tcp:5432-5432"
         pgbouncer_to_postgres = "${output.security_group_ids.pgbouncer}->${output.security_group_ids.postgres}:tcp:5432-5432"
       } &&
       keys(aws_vpc_security_group_egress_rule.internal) == keys(aws_vpc_security_group_ingress_rule.internal) &&
@@ -62,7 +63,7 @@ run "common_security" {
         rule.to_port == aws_vpc_security_group_ingress_rule.internal[name].to_port
       ])
     )
-    error_message = "Internal connections must be authorized on both endpoints with no direct app-to-PostgreSQL or data-to-internet rule."
+    error_message = "Internal connections must be authorized on both endpoints, with app-to-PostgreSQL only on 5432 and no data-to-internet rule."
   }
 
   assert {

@@ -26,10 +26,11 @@ resource "aws_ecs_task_definition" "app" {
     name      = "was"
     image     = "${local.repository_url}@${data.aws_ecr_image.app[0].image_digest}"
     essential = true
-    environment = [{
-      name  = local.reviewed_was ? "SERVER_PORT" : "PORT"
-      value = tostring(var.app_port)
-    }]
+    environment = concat(
+      [{ name = local.reviewed_was ? "SERVER_PORT" : "PORT", value = tostring(var.app_port) }],
+      local.reviewed_was && var.was_db_url != null ? [{ name = "DB_URL", value = var.was_db_url }] : [],
+      local.reviewed_was && var.was_db_direct_url != null ? [{ name = "DB_DIRECT_URL", value = var.was_db_direct_url }] : []
+    )
     portMappings = [{
       containerPort = var.app_port
       protocol      = "tcp"

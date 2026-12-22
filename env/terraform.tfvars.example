@@ -21,6 +21,8 @@ was_secret_name = "aiops/was"
 # PostgreSQL과 PgBouncer용 AMI를 각각 준비한 뒤 지정한다.
 storage_ami_ids               = null
 postgres_data_volume_size_gib = 20
+# storage_ami_ids를 지정하면 WAS의 DB_URL은 PgBouncer 사설 주소와 이 DB 이름으로 만들어지고 시크릿에서 읽지 않는다.
+was_db_name = "tripadvisor"
 
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null

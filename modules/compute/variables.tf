@@ -104,3 +104,25 @@ variable "expected_image_digest" {
   description = "Fail before deployment if the ECR tag no longer resolves to this digest"
   default     = null
 }
+
+variable "was_db_url" {
+  type        = string
+  description = "Private JDBC URL passed as DB_URL to reviewed WAS releases. Null reads DB_URL from the WAS secret."
+  default     = null
+
+  validation {
+    condition     = var.was_db_url == null ? true : can(regex("^jdbc:postgresql://[A-Za-z0-9.-]+:[0-9]{1,5}/[A-Za-z0-9_]+$", var.was_db_url))
+    error_message = "was_db_url must be null or jdbc:postgresql://<host>:<port>/<database> without credentials or parameters."
+  }
+}
+
+variable "was_db_direct_url" {
+  type        = string
+  description = "Direct PostgreSQL JDBC URL passed as DB_DIRECT_URL to reviewed WAS releases for Flyway and Spring Batch metadata. Null omits it."
+  default     = null
+
+  validation {
+    condition     = var.was_db_direct_url == null ? true : can(regex("^jdbc:postgresql://[A-Za-z0-9.-]+:[0-9]{1,5}/[A-Za-z0-9_]+$", var.was_db_direct_url))
+    error_message = "was_db_direct_url must be null or jdbc:postgresql://<host>:<port>/<database> without credentials or parameters."
+  }
+}
