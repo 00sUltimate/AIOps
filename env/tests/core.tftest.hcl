@@ -337,6 +337,56 @@ run "reject_empty_llm_model" {
   expect_failures = [var.core_llm]
 }
 
+run "reject_llm_url_port" {
+  command = plan
+
+  variables {
+    core_llm = { base_url = "http://gateway.example:8000/v1", model = "example-model" }
+  }
+
+  expect_failures = [var.core_llm]
+}
+
+run "reject_llm_url_credentials" {
+  command = plan
+
+  variables {
+    core_llm = { base_url = "https://user:example@gateway.example/v1", model = "example-model" }
+  }
+
+  expect_failures = [var.core_llm]
+}
+
+run "reject_llm_url_without_scheme" {
+  command = plan
+
+  variables {
+    core_llm = { base_url = "gateway.example/v1", model = "example-model" }
+  }
+
+  expect_failures = [var.core_llm]
+}
+
+run "reject_fractional_core_boot_generation" {
+  command = plan
+
+  variables {
+    core_boot_generation = 1.5
+  }
+
+  expect_failures = [var.core_boot_generation]
+}
+
+run "reject_negative_core_boot_generation" {
+  command = plan
+
+  variables {
+    core_boot_generation = -1
+  }
+
+  expect_failures = [var.core_boot_generation]
+}
+
 # 모니터링 호스트가 코어의 준비 게이트에 의존하면 그 local-exec가 실행돼 최대 15분 기다린 뒤 실패한다.
 run "monitoring_does_not_wait_for_the_core" {
   command = apply

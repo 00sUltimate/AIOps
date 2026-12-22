@@ -400,12 +400,12 @@ variable "core_llm" {
   description = "OpenAI-compatible gateway on port 80 or 443 and its model. Both are written into the user data. The API key is AIOPS_LLM_API_KEY in core_secret_name. Null records every decision as NO_ACTION."
   default     = null
 
-  # 빈 값이면 코어가 오류 없이 LLM을 부르지 않는다.
+  # 빈 값이거나 보안 그룹이 막는 포트면 배포는 성공하고 모든 판단이 NO_ACTION이 된다. 계정 정보는 user data에 평문으로 남는다.
   validation {
     condition = var.core_llm == null ? true : (
-      can(regex("^https?://[^[:space:]]+$", var.core_llm.base_url)) && can(regex("^[^[:space:]]+$", var.core_llm.model))
+      can(regex("^https?://[A-Za-z0-9.-]+(:(80|443))?(/[^[:space:]]*)?$", var.core_llm.base_url)) && can(regex("^[^[:space:]]+$", var.core_llm.model))
     )
-    error_message = "core_llm needs an http(s) base_url and a model name, both without whitespace."
+    error_message = "core_llm needs an http(s) base_url on port 80 or 443 without credentials, and a model name, both without whitespace."
   }
 }
 

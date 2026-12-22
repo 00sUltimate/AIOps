@@ -99,7 +99,7 @@ run "registry_before_first_image" {
   assert {
     condition = (
       aws_ecr_repository.app[0].image_tag_mutability == "IMMUTABLE" &&
-      aws_ecr_repository.app[0].name == "aiops-was" && output.alb_dns_name == null &&
+      aws_ecr_repository.app[0].name == "aiops-was" && output.alb_dns_name == null && output.target_group_arn == null &&
       length(aws_ecs_service.app) == 0 && length(aws_autoscaling_group.ecs) == 0 && length(aws_lb.app) == 0
     )
     error_message = "Before the first image, the compute module must provision the registry without starting the runtime."
@@ -156,6 +156,7 @@ run "deploy_was_from_ecr" {
       aws_lb_target_group.app[0].target_type == "ip" && aws_lb_target_group.app[0].port == var.app_port &&
       one(aws_lb_target_group.app[0].health_check).path == "/health" &&
       one(aws_ecs_service.app[0].load_balancer).target_group_arn == aws_lb_target_group.app[0].arn &&
+      output.target_group_arn == aws_lb_target_group.app[0].arn &&
       one(aws_ecs_service.app[0].load_balancer).container_port == var.app_port &&
       contains(one(aws_ecs_service.app[0].network_configuration).security_groups, var.app_security_group_id) &&
       toset(one(aws_ecs_service.app[0].network_configuration).subnets) == toset([var.primary_app_subnet_id, var.scale_out_app_subnet_id]) &&
