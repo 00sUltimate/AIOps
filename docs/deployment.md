@@ -96,13 +96,14 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `web_bucket_name` | `null` | 웹 번들이 있는 기존 S3 버킷. Terraform은 버킷을 만들지 않는다. |
-| `web_domain` | `www.jihodoo.shop` | CloudFront 별칭과 Route 53 A 별칭 이름 |
+| `web_domain` | `www.jihodoo.shop` | CloudFront 별칭과 Route 53 A · AAAA 별칭 이름 |
+| `web_certificate_domain` | `jihodoo.shop` | 인증서 조회에 쓰는 ACM 인증서의 대표 도메인 |
 | `web_zone_name` | `jihodoo.shop` | `web_domain`을 포함한 퍼블릭 호스팅 영역 |
 | `web_api_origin_domain` | `api.jihodoo.shop` | `/api/*`를 전달할 HTTPS 오리진 |
 
 ### 사전 준비
 
-1. 배포 계정의 **버지니아 북부(us-east-1)** ACM에 `web_domain` 인증서를 발급해 `ISSUED` 상태로 만든다. CloudFront는 다른 리전의 인증서를 쓰지 못하므로 서울 인증서로는 대체할 수 없다.
+1. 배포 계정의 **버지니아 북부(us-east-1)** ACM에 대표 도메인이 `web_certificate_domain`과 일치하고 `web_domain`을 포함하는(와일드카드 가능) 인증서를 발급해 `ISSUED` 상태로 만든다. CloudFront는 다른 리전의 인증서를 쓰지 못하므로 서울 인증서로는 대체할 수 없다.
 2. 웹 번들 버킷을 미리 만든다. Terraform은 이 버킷에 CloudFront OAC의 `s3:GetObject`만 허용하는 버킷 정책을 붙이며 기존 버킷 정책은 이 정책으로 교체된다. 퍼블릭 접근 차단은 켠 채로 둔다.
 3. CloudFront는 IPv6를 켜므로 `web_domain`에 A와 AAAA 별칭을 함께 만든다. 같은 이름의 기존 A 또는 AAAA 레코드가 있으면 덮어쓰지 않고 실패하므로 먼저 정리한다.
 4. 버킷이 고객 관리 KMS 키(SSE-KMS)로 암호화돼 있으면 키 정책에 서비스 주체 `cloudfront.amazonaws.com`의 `kms:Decrypt`를 이 배포 ARN 조건으로 허용해야 한다. 없으면 객체 요청이 403으로 실패한다.

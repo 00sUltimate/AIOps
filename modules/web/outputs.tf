@@ -14,6 +14,11 @@ output "bucket_policy" {
   value       = aws_s3_bucket_policy.web.policy
 }
 
+output "certificate_domain" {
+  description = "Primary domain of the ACM certificate that was looked up"
+  value       = data.aws_acm_certificate.web.domain
+}
+
 output "dns_records" {
   description = "Route 53 alias records pointing at the distribution, keyed by type"
   value       = { for type, record in aws_route53_record.web : type => record.name }

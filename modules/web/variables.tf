@@ -19,6 +19,11 @@ variable "domain" {
   description = "Public web domain served by CloudFront"
 }
 
+variable "certificate_domain" {
+  type        = string
+  description = "Primary domain of the issued us-east-1 ACM certificate that covers the web domain"
+}
+
 variable "zone_name" {
   type        = string
   description = "Public Route 53 hosted zone that contains the web domain"

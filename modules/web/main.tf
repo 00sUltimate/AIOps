@@ -8,11 +8,11 @@ data "aws_s3_bucket" "web" {
   bucket = var.bucket_name
 }
 
-# CloudFront accepts only us-east-1 certificates.
+# CloudFront accepts only us-east-1 certificates. The lookup matches the certificate primary domain, which can differ from the alias (wildcard certificates).
 data "aws_acm_certificate" "web" {
   provider = aws.us_east_1
 
-  domain      = var.domain
+  domain      = var.certificate_domain
   statuses    = ["ISSUED"]
   types       = ["AMAZON_ISSUED"]
   most_recent = true
