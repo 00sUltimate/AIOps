@@ -73,6 +73,20 @@ mongodb_boot_generation = 0
 # }
 host_exporter_images = {}
 
+# ECR의 tripadvisor/infcore에 게시된 이미지 다이제스트. null이면 코어 EC2 · 권한 · 보안 그룹을 만들지 않는다.
+# observability_images와 mongodb_image_digest가 필요하고 아래 Alertmanager 웹훅 두 입력은 null이어야 한다. docs/core.md 참고.
+# core_image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+core_image_digest = null
+# 코어와 Alertmanager가 함께 읽는 시크릿. 필요한 키는 docs/deployment.md의 코어 선행 조건 절 참고.
+core_secret_name = "aiops/core"
+# OFF: 알림 무시, DRY_RUN: 판단만 기록, AUTO: WAS 서비스를 실제로 조정
+core_mode = "DRY_RUN"
+# null이면 모든 판단이 NO_ACTION으로 기록된다. API 키는 시크릿의 AIOPS_LLM_API_KEY에 넣는다.
+# core_llm = { base_url = "https://gateway.example/v1", model = "example-model" }
+core_llm = null
+# 부팅이 실패했거나 시크릿 값을 바꿨으면 값을 1 올려 다시 적용한다. 코어 EC2만 교체되고 사설 IP는 유지된다.
+core_boot_generation = 0
+
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null
 

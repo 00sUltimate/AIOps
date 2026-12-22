@@ -43,14 +43,14 @@ variable "nginx_enabled" {
 
 variable "mongodb_enabled" {
   type        = bool
-  description = "Create the MongoDB security group and its web egress. Only the monitoring host may connect to it, on the exporter ports."
+  description = "Create the MongoDB security group and its web egress. Only the monitoring host (exporter ports) and the core (27017) may connect to it."
   default     = false
   nullable    = false
 }
 
 variable "monitoring_enabled" {
   type        = bool
-  description = "Create the monitoring host security group, its web egress and its connections to the exporters and the WAS metrics port. No connection to it is allowed yet."
+  description = "Create the monitoring host security group, its web egress and its connections to the exporters and the WAS metrics port. Only the core may connect to it, on 9090."
   default     = false
   nullable    = false
 }
@@ -58,6 +58,13 @@ variable "monitoring_enabled" {
 variable "nginx_exclusive" {
   type        = bool
   description = "Remove the direct app rules to PgBouncer, PostgreSQL and Redis so that only the Nginx path remains"
+  default     = false
+  nullable    = false
+}
+
+variable "core_enabled" {
+  type        = bool
+  description = "Create the core security group, its web egress and its connections with the monitoring host and MongoDB"
   default     = false
   nullable    = false
 }

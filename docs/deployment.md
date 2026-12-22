@@ -84,6 +84,22 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - 배포 키: 세 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, 모니터링 EC2 역할(`aiops-monitoring-ssm`)의 `iam:PassRole`(`ec2.amazonaws.com` 한정)과 인라인 정책 관리(`iam:PutRolePolicy` · `iam:GetRolePolicy` · `iam:DeleteRolePolicy`), 네트워크 인터페이스의 생성 · 변경 · 삭제(MongoDB의 고정 주소와 같은 권한).
 - Alertmanager를 띄우려면 웹훅 토큰이 든 JSON 시크릿과 배포 키의 그 시크릿 `secretsmanager:DescribeSecret`이 필요하다. 키의 값은 비어 있지 않은 문자열이고 공백 · 줄바꿈이 없어야 한다.
 
+### 코어 선행 조건
+
+`core_image_digest`를 지정하기 전에 아래를 준비한다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다. 켜는 절차와 확인은 [코어](core.md)에 있다.
+
+- 서울 리전 ECR의 `tripadvisor/infcore` 저장소에 AIOps-Agent 이미지를 게시하고 그 다이제스트를 `TFVARS_JSON`의 `core_image_digest`에 넣는다. `observability_images`와 `mongodb_image_digest`도 있어야 한다.
+- Secrets Manager에 `aiops/core` JSON 시크릿(다른 이름은 `core_secret_name`)을 만들고 아래 키를 비어 있지 않은 문자열로 넣는다(줄바꿈과 `${` 금지). 키가 없으면 부팅이 `FAIL secret`으로 끝난다.
+
+  | 키 | 값 |
+  | --- | --- |
+  | `AIOPS_CONSOLE_PASSWORD` | 콘솔 계정 `admin`의 비밀번호 |
+  | `AIOPS_WEBHOOK_TOKEN` | Alertmanager와 코어가 함께 쓰는 토큰. 공백 금지. |
+  | `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` | `aiops/data`의 같은 키와 같은 값. 접속 URI에 그대로 들어가므로 영문자와 숫자만 쓴다. |
+  | `AIOPS_LLM_API_KEY` | `core_llm`을 지정할 때만 필요하다. |
+
+- 배포 키: `tripadvisor/infcore`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, `aiops/core`의 `secretsmanager:DescribeSecret`. 코어 EC2 역할(`aiops-host-core`)의 `iam:PassRole`과 인라인 정책 관리, 네트워크 인터페이스, 준비 게이트의 `ec2:GetConsoleOutput`은 Redis · MongoDB 때의 범위에 든다.
+
 ### Nginx 전환
 
 `nginx_image_digest`를 지정하면 WAS의 DB · Redis 경로가 Nginx 한 대로 바뀐다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.

@@ -12,7 +12,7 @@ modules/common         공용 Security Group · IAM role/policy
 modules/network        VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute        ECR · ECS on EC2 · WAS · ALB
 modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
-modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB에 사용)
+modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB · 코어에 사용)
 modules/redis_ha       단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
 modules/mongodb_ha     단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
 modules/observability  Prometheus · Alertmanager · Grafana를 실행하는 사설 EC2 한 대 (선택)
@@ -23,6 +23,7 @@ modules/web            기존 S3 웹 번들용 CloudFront · www 별칭 · /api/
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
 모니터링 호스트를 켜고 접속하는 방법은 [모니터링 호스트](docs/was-monitoring.md)를 참고한다.
+코어를 켜고 확인하는 방법은 [코어](docs/core.md)를 참고한다.
 Redis 모의 환경은 [Redis HA 구성 및 장애 훈련](modules/redis_ha/README.md)을 참고한다.
 MongoDB 모의 환경은 [Replica Set 구성과 볼륨 복구](modules/mongodb_ha/README.md)를 참고한다.
 
@@ -95,12 +96,16 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | 모니터링 → Redis (Redis도 켰을 때) | `9100`, `9121` |
 | 모니터링 → Nginx (Nginx도 켰을 때) | `9100`, `9113` |
 | 모니터링 → MongoDB (MongoDB도 켰을 때) | `9100`, `9216` |
+| 모니터링 → 코어 (`core_image_digest` 지정 시, 아래 세 행도 같다) | `8080` |
+| 코어 → 모니터링 (Prometheus) | `9090` |
+| 코어 → MongoDB | `27017` |
+| 코어 → 외부 웹 (NAT 경유, 부팅 · AWS API · LLM) | `80`, `443` |
 | WAS → 외부 웹 | `80`, `443` |
 | PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
 
 `nginx_image_digest`를 지정하면 `WAS → Nginx`와 `Nginx → PgBouncer · PostgreSQL · Redis`가 같은 포트(`6432` · `5432` · `6379`)로 추가된다. WAS에서 세 호스트로 직접 가는 규칙은 `nginx_exclusive = true`일 때 없어진다. [Nginx 절](#nginx-데이터-계층의-유일한-입구) 참고.
 
-`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기고, 모니터링을 켰을 때 모니터링 EC2에서 오는 지표 포트만 받는다.
+`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기고, 모니터링을 켰을 때 모니터링 EC2에서 오는 지표 포트와 코어를 켰을 때 코어 EC2에서 오는 `27017`만 받는다.
 
 `app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결과 위 Nginx의 세 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
@@ -237,12 +242,29 @@ mongodb_boot_generation      = 0
 - **계정**: `data_secret_name` 시크릿(기본 `aiops/data`)의 `MONGO_*` 키에서 관리자 · 모니터 · 코어 계정과 keyFile을 읽는다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝나고, 사유는 부팅 로그에 키 이름으로 남는다. 코어 계정은 `aiops` DB에만 읽기 · 쓰기 권한을 가진다. 접속 주소는 `mongodb://<코어 계정>@<사설 주소>:27017/aiops`다.
 - **비밀번호 교체**: 모니터 · 코어 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다. 모니터 비밀번호를 시크릿에서 바꾸고 `mongodb_boot_generation`을 올리기 전에 MongoDB 컨테이너가 다시 시작되면(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 수집기만 새 값을 받아 인증이 깨지고 그때부터 MongoDB 지표가 끊긴다.
 - **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 두 계정을 맞춰야 준비된 것으로 본다.
-- **보안 그룹**: 부팅용 80 · 443 egress를 열고, 모니터링을 켜면 모니터링 EC2에서 오는 지표 포트(9100 · 9216)만 받는다. 코어를 올릴 때 27017을 연다.
+- **보안 그룹**: 부팅용 80 · 443 egress를 열고, 모니터링을 켜면 모니터링 EC2에서 오는 지표 포트(9100 · 9216)를, 코어를 켜면 코어 EC2에서 오는 27017을 받는다.
 - **데이터와 주소**: 데이터는 별도 암호화 EBS 볼륨에 저장하고 사설 IP는 별도 네트워크 인터페이스에 고정한다. 둘 다 EC2가 교체돼도 남으므로 replica set이 같은 데이터와 멤버 주소로 다시 PRIMARY가 된다. 교체되는 동안에는 MongoDB가 중단된다.
 - **한계**: replica set은 등록된 멤버 주소로만 뜬다. `mongodb_image_digest`를 null로 되돌리면 볼륨과 인터페이스가 삭제되고 마지막 스냅샷만 남는다. 다시 켜면 빈 볼륨과 새 주소로 시작한다. 스냅샷을 복원하면 옛 주소가 등록돼 있어 멤버 주소를 직접 고쳐야 하고, 서브넷 변경으로 인터페이스가 교체될 때도 같다.
 - **선행 조건**: `tripadvisor/mongodb` 이미지 게시, 시크릿의 `MONGO_*` 키, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#mongodb-선행-조건).
 
 배포 후 `terraform -chdir=env output mongodb`로 사설 주소 · 포트와 데이터 볼륨 ID를 확인할 수 있다.
+
+## 코어 (infcore)
+
+`core_image_digest`를 지정하면 같은 컨테이너 호스트 모듈로 코어 한 대(`t3.small`)를 기본 AZ의 App private 서브넷에 올리고, Alertmanager의 웹훅을 코어로 연결한다. `observability_images`와 `mongodb_image_digest`가 있어야 하며, 기본값 null이면 EC2 · 권한 · 보안 그룹이 없다.
+
+```hcl
+core_image_digest    = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+core_mode            = "DRY_RUN"
+core_boot_generation = 0
+```
+
+- **모드**: 기본값 `DRY_RUN`은 판단만 기록한다. `AUTO`는 WAS 서비스를 실제로 조정하고 `OFF`는 알림을 무시한다.
+- **조치 권한**: 이름이 정해진 WAS 서비스의 조회 · 태스크 수 조정과 그 클러스터의 태스크 중지, 대상 그룹 상태 조회뿐이다. ASG 조정과 EC2 재부팅 권한은 없다.
+- **접속**: 모니터링 EC2에서 오는 `8080`만 받는다. 콘솔을 밖에 열지 않는다.
+- **켜기 · 확인 · 비밀값 교체**: [코어](docs/core.md). 이미지 · 시크릿 · 권한은 [배포 문서](docs/deployment.md#코어-선행-조건).
+
+배포 후 `terraform -chdir=env output core`로 사설 주소와 포트를 확인할 수 있다.
 
 ## 지표 수집기와 수집 대상 태그
 
@@ -278,7 +300,7 @@ host_exporter_images = {
 
 PR 생성·업데이트와 `main` push 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
-`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, MongoDB, Host exporters, Observability 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
+`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, MongoDB, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive

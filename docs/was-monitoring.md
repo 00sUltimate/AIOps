@@ -1,10 +1,10 @@
 # 모니터링 호스트
 
-기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 DockerSource의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 이미지를 ECR에서 다이제스트로 받아 실행한다. 수집 설정 · 알림 규칙 · 대시보드는 이미지 안에 있으므로 바꾸려면 DockerSource에서 고쳐 새 다이제스트를 넣는다. EC2는 공인 IP나 인바운드 규칙이 없다. 앱 서브넷의 NAT를 거쳐 80 · 443으로 나가고, VPC 안에서는 아래 수집 포트로만 나간다.
+기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 DockerSource의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 이미지를 ECR에서 다이제스트로 받아 실행한다. 수집 설정 · 알림 규칙 · 대시보드는 이미지 안에 있으므로 바꾸려면 DockerSource에서 고쳐 새 다이제스트를 넣는다. EC2는 공인 IP가 없고, 인바운드는 [코어](core.md)를 켰을 때 코어에서 오는 `9090`만 받는다. 앱 서브넷의 NAT를 거쳐 80 · 443으로 나가고, VPC 안에서는 아래 수집 포트와 코어의 `8080`으로만 나간다.
 
 | 컨테이너 | EC2에서 여는 주소 | 메모리 상한 | 데이터 |
 | --- | --- | --- | --- |
-| Prometheus | `9090` (모든 인터페이스, 여는 보안 그룹 규칙은 아직 없음) | 640 MiB | `/srv/monitoring/prometheus`, 최대 15일 또는 8GB |
+| Prometheus | `9090` (모든 인터페이스, 보안 그룹은 코어에만 연다) | 640 MiB | `/srv/monitoring/prometheus`, 최대 15일 또는 8GB |
 | Grafana | `127.0.0.1:3000` | 640 MiB | `/srv/monitoring/grafana` |
 | Alertmanager | `127.0.0.1:9093` | 128 MiB | `/srv/monitoring/alertmanager` |
 
@@ -36,14 +36,14 @@ EC2의 systemd timer `aiops-discover-targets`가 1분마다 AWS에서 대상을 
    }
    ```
 
-3. Alertmanager는 아래 두 입력이 모두 있을 때만 뜬다. 하나라도 null이면 컨테이너도 시크릿 읽기 권한도 만들지 않으며, Prometheus는 알림을 보낼 곳을 찾지 못한다는 오류를 로그에 남기면서 계속 동작한다. `terraform -chdir=env output observability`의 `alertmanager_enabled`로 확인한다.
+3. `core_image_digest`를 지정하면 Alertmanager가 [코어](core.md)로 알림을 보내도록 자동으로 설정되며, 이때 아래 두 입력은 null로 둔다(함께 주면 plan이 실패한다). 코어 없이 다른 웹훅을 쓰면 아래 두 입력이 모두 있을 때만 뜬다. 하나라도 null이면 컨테이너도 시크릿 읽기 권한도 만들지 않으며, Prometheus는 알림을 보낼 곳을 찾지 못한다는 오류를 로그에 남기면서 계속 동작한다. `terraform -chdir=env output observability`의 `alertmanager_enabled`로 확인한다.
 
    ```hcl
    alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
    alertmanager_webhook_secret = { name = "aiops/example", key = "WEBHOOK_TOKEN" }
    ```
 
-   주소는 user data에 남으므로 비밀을 넣지 않는다. 토큰은 Alertmanager가 시작할 때마다 EC2가 시크릿에서 그 키 하나만 꺼내 `/run/aiops-monitoring/alertmanager.env`(0600)로 넘긴다. Docker는 이 값을 컨테이너 설정(`/var/lib/docker/containers/<id>/config.v2.json`)에 평문으로 기록한다. 컨테이너가 도는 동안 루트 볼륨에 있고, 정상 종료하면 컨테이너와 함께 지워지지만 EC2나 Docker가 비정상 종료하면 꺼진 볼륨에 남는다. 토큰이 볼륨에 있는 동안 뜬 스냅샷에도 남는다. 루트 볼륨은 암호화되어 있고, EC2에서는 root만 이 파일이나 `docker inspect`로 토큰을 읽을 수 있다. 지금 보안 그룹은 80 · 443과 수집 포트로만 나가므로 다른 포트의 웹훅에는 아직 닿지 않는다.
+   주소는 user data에 남으므로 비밀을 넣지 않는다. 토큰은 Alertmanager가 시작할 때마다 EC2가 시크릿에서 그 키 하나만 꺼내 `/run/aiops-monitoring/alertmanager.env`(0600)로 넘긴다. Docker는 이 값을 컨테이너 설정(`/var/lib/docker/containers/<id>/config.v2.json`)에 평문으로 기록한다. 컨테이너가 도는 동안 루트 볼륨에 있고, 정상 종료하면 컨테이너와 함께 지워지지만 EC2나 Docker가 비정상 종료하면 꺼진 볼륨에 남는다. 토큰이 볼륨에 있는 동안 뜬 스냅샷에도 남는다. 루트 볼륨은 암호화되어 있고, EC2에서는 root만 이 파일이나 `docker inspect`로 토큰을 읽을 수 있다. 보안 그룹은 80 · 443, 수집 포트, 코어의 8080으로만 나가므로 다른 포트의 웹훅에는 닿지 않는다.
 
 이전 입력 `observability_enabled`는 없어졌다. 배포 입력에 남아 있으면 지운다.
 
@@ -68,4 +68,4 @@ Prometheus(`9090`)와 Alertmanager(`9093`)도 두 포트 번호만 바꿔 같은
 
 - 준비 게이트가 없어 부팅이 실패해도 apply는 성공한다. 적용한 뒤 위 방법으로 Grafana와 Prometheus가 열리는지 확인한다. 안 되면 `sudo tail -n 80 /var/log/cloud-init-output.log`와 `sudo journalctl -u aiops-prometheus`(또는 `aiops-grafana`, `aiops-alertmanager`)를 본다.
 - 부팅 중에 실패했다면 원인을 고친 뒤 EC2를 종료하고 다시 적용한다. 컨테이너가 죽는 것은 systemd가 10초마다 다시 시작한다.
-- 다이제스트나 웹훅 입력, 탐색 스크립트를 바꾸거나 WAS 배포를 처음 켜고 끄면 EC2가 교체된다. 사설 IP는 별도 네트워크 인터페이스에 있어 유지되지만, 지표 기록과 Grafana의 로컬 설정 · 암호는 루트 볼륨과 함께 지워지고 새로 시작한다. 재부팅에는 남는다.
+- 다이제스트나 웹훅 입력, 탐색 스크립트를 바꾸거나 코어 또는 WAS 배포를 처음 켜고 끄면 EC2가 교체된다. 사설 IP는 별도 네트워크 인터페이스에 있어 유지되지만, 지표 기록과 Grafana의 로컬 설정 · 암호는 루트 볼륨과 함께 지워지고 새로 시작한다. 재부팅에는 남는다.

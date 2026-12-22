@@ -1,0 +1,68 @@
+# 코어 (infcore)
+
+기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 AIOps-Agent의 `tripadvisor/infcore` 이미지를 ECR에서 다이제스트로 받아 실행한다. Alertmanager가 웹훅으로 알림을 보내면 코어가 Prometheus를 다시 조회해 판단하고 MongoDB에 기록한다.
+
+| 방향 | 포트 | 용도 |
+| --- | --- | --- |
+| 모니터링 EC2 → 코어 | 8080 | 웹훅 `POST /internal/v1/alerts`, 조회 API와 콘솔 |
+| 코어 → 모니터링 EC2 | 9090 | Prometheus 조회 |
+| 코어 → MongoDB | 27017 | 이벤트 · 판단 기록 |
+| 코어 → 외부 (NAT) | 80 · 443 | 부팅, AWS API, LLM 게이트웨이 |
+
+들어오는 규칙은 첫 행 하나뿐이다. 데이터는 모두 MongoDB에 있어 EC2가 교체돼도 남는다.
+
+## 켜기
+
+1. AWS 관리자가 [배포 문서](deployment.md#코어-선행-조건)의 이미지 · 시크릿 · 권한을 준비한다.
+2. 배포 입력(`TFVARS_JSON` 또는 `env/terraform.tfvars`)에 다이제스트를 넣는다. `alertmanager_webhook_url`과 `alertmanager_webhook_secret`은 지우거나 null로 둔다. 주소와 토큰은 코어 것으로 자동으로 채워진다.
+
+   ```hcl
+   core_image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   core_llm          = { base_url = "https://gateway.example/v1", model = "example-model" } # 선택
+   ```
+
+3. 계획을 확인한다. `module.core[0]`, `core_actions` 정책, `core` 보안 그룹과 규칙이 생긴다. **모니터링 EC2가 교체되어 지표 기록과 Grafana의 로컬 설정 · 암호가 새로 시작한다**(처음 켜거나 끌 때, `core_secret_name`을 바꿀 때). WAS · DB · Redis · Nginx · MongoDB EC2는 교체되지 않아야 한다.
+
+- `core_mode`의 기본값은 `DRY_RUN`이다. 판단 기록을 확인하기 전에는 `AUTO`로 바꾸지 않는다.
+- `core_llm`이 null이면 LLM을 부르지 않고 모든 판단을 `NO_ACTION`으로 기록한다.
+- WAS 배포를 켜지 않았으면 ECS 대상과 권한 없이 뜬다. WAS를 켜면 코어 EC2가 교체된다.
+- 2번째 AZ의 ASG 조정은 아직 연결하지 않았다. 코어는 ASG 이름이 비어 있으면 그 조치를 막고 기록한다.
+
+## 확인
+
+코어 EC2에는 Session Manager 접속 권한이 없다. 아래 명령은 모두 [모니터링 EC2의 세션 셸](was-monitoring.md#접속과-확인)에서 실행한다.
+
+1. 웹훅의 주소 · 토큰 · 보안 그룹을 확인한다. `202`가 나와야 한다. `401`이면 두 EC2가 읽은 토큰이 다르고, 시간 초과면 코어나 보안 그룹을 본다.
+
+   ```bash
+   sudo bash <<'SH'
+   env=/run/aiops-monitoring/alertmanager.env
+   sed -n 's/^AIOPS_WEBHOOK_TOKEN=/Authorization: Bearer /p' $env |
+     curl -sS -o /dev/null -w '%{http_code}\n' --max-time 10 -H @- -H 'Content-Type: application/json' \
+       -d '{"alerts":[{"status":"firing","labels":{"alertname":"CoreWiringTest","target":"test"}}]}' \
+       "$(sed -n 's/^AIOPS_WEBHOOK_URL=//p' $env)"
+   SH
+   ```
+
+2. Alertmanager를 거친 전송을 확인한다. 약 10초 뒤 `alertmanager_notifications_total`이 늘고 `alertmanager_notifications_failed_total`이 0이어야 한다.
+
+   ```bash
+   sudo docker exec alertmanager amtool alert add alertname=CoreWiringTest target=test --alertmanager.url=http://127.0.0.1:9093
+   sleep 15
+   curl -s http://127.0.0.1:9093/metrics | grep 'alertmanager_notifications.*integration="webhook"'
+   ```
+
+3. 판단 기록을 확인한다. **시험 알림만으로는 기록이 생기지 않는다.** 위의 `target=test`는 코어가 모르는 대상이라 무시된다. 정책에 있는 대상(예: `ecs:was-api`)이라도 코어가 Prometheus를 다시 조회해 임계를 넘은 경우에만 이벤트를 만든다. 실제로 임계를 넘는 지표가 있을 때 아래로 조회한다. 비밀번호는 시크릿의 `AIOPS_CONSOLE_PASSWORD`이고 curl이 물어본다. `<코어 주소>`는 `terraform -chdir=env output core`의 `host`다.
+
+   ```bash
+   curl -sS -u admin 'http://<코어 주소>:8080/api/v1/aiops/decisions?hours=1'
+   ```
+
+1번과 2번은 로컬에서 웹훅을 흉내 낸 서버로 실행해 봤고(2번은 DockerSource의 Alertmanager 이미지), 3번은 실행해 보지 않았다. 셋 다 AWS에 배포한 코어로는 아직 확인하지 않았다.
+
+## 비밀값 교체와 부팅 실패
+
+- 코어 시크릿 값을 바꾸면 `core_boot_generation`을 1 올려 적용한다. 코어 EC2만 교체되고 사설 IP는 유지된다. 교체되는 동안 알림을 받지 못한다.
+- `AIOPS_WEBHOOK_TOKEN`을 바꿨으면 모니터링 EC2에서 `sudo systemctl restart aiops-alertmanager`도 실행한다. Alertmanager는 시작할 때만 토큰을 읽는다.
+- `MONGO_CORE_PASSWORD`는 `aiops/data`와 코어 시크릿을 함께 바꾸고 `mongodb_boot_generation`과 `core_boot_generation`을 같은 적용에서 올린다. 코어는 MongoDB가 준비된 뒤에 교체된다.
+- 부팅이 실패하면 apply가 `FAIL <단계>`로 끝난다. 모니터링 EC2는 영향받지 않는다. `secret`이면 시크릿의 키를, `ready`이면 MongoDB 계정이 `aiops/data`와 같은지와 `AIOPS_*` 값을 먼저 본다. 고친 뒤 `core_boot_generation`을 1 올려 다시 적용한다. 자세한 로그는 EC2의 `/var/log/aiops-storage.log`에 있지만 지금은 접속 경로가 없다.

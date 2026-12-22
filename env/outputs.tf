@@ -66,6 +66,11 @@ output "observability" {
   }
 }
 
+output "core" {
+  description = "Private address and port of the core, reachable only from the monitoring host. Null while disabled."
+  value       = length(module.core) == 0 ? null : { host = module.core[0].private_ip, port = 8080 }
+}
+
 output "web" {
   description = "CloudFront distribution serving the web bundle, null while disabled"
   value = {
