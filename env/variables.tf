@@ -137,8 +137,15 @@ variable "web_bucket_name" {
 
 variable "web_domain" {
   type        = string
-  description = "Public web domain served by CloudFront. A us-east-1 ACM certificate must exist for it."
+  description = "Public web domain served by CloudFront. A us-east-1 ACM certificate covering it must exist."
   default     = "www.jihodoo.shop"
+  nullable    = false
+}
+
+variable "web_certificate_domain" {
+  type        = string
+  description = "Primary domain of the us-east-1 ACM certificate for web_domain. A wildcard certificate whose primary domain is the zone apex is fine if web_domain is covered."
+  default     = "jihodoo.shop"
   nullable    = false
 }
 

@@ -37,12 +37,13 @@ module "web" {
     aws.us_east_1 = aws.us_east_1
   }
 
-  name              = var.name
-  tags              = var.tags
-  bucket_name       = var.web_bucket_name
-  domain            = var.web_domain
-  zone_name         = var.web_zone_name
-  api_origin_domain = var.web_api_origin_domain
+  name               = var.name
+  tags               = var.tags
+  bucket_name        = var.web_bucket_name
+  domain             = var.web_domain
+  certificate_domain = var.web_certificate_domain
+  zone_name          = var.web_zone_name
+  api_origin_domain  = var.web_api_origin_domain
 }
 
 module "storage" {

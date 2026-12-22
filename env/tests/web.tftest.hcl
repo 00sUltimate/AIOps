@@ -81,6 +81,14 @@ run "web_enabled_with_bucket" {
 
   assert {
     condition = (
+      module.web[0].certificate_domain == "jihodoo.shop" &&
+      module.web[0].distribution.aliases == toset(["www.jihodoo.shop"])
+    )
+    error_message = "The certificate must be looked up by its primary domain, not by the web alias."
+  }
+
+  assert {
+    condition = (
       one(module.web[0].distribution.default_cache_behavior[0].function_association).event_type == "viewer-request"
     )
     error_message = "The default behavior must follow origin caching and rewrite SPA routes on viewer-request."
@@ -124,5 +132,24 @@ run "web_enabled_with_bucket" {
   assert {
     condition     = module.web[0].dns_records == { A = "www.jihodoo.shop", AAAA = "www.jihodoo.shop" }
     error_message = "The web domain must get both A and AAAA aliases."
+  }
+}
+
+# 세 도메인을 서로 다르게 주어 변수 배선이 섞이거나 상수로 박히면 잡는다.
+run "web_domains_are_wired_independently" {
+  command = apply
+  variables {
+    web_bucket_name        = "aiops-web-bundle"
+    web_domain             = "www.example.com"
+    web_certificate_domain = "example.com"
+    web_zone_name          = "zone.test"
+  }
+
+  assert {
+    condition = (
+      module.web[0].certificate_domain == "example.com" &&
+      module.web[0].distribution.aliases == toset(["www.example.com"])
+    )
+    error_message = "The certificate lookup must use web_certificate_domain and the alias must use web_domain."
   }
 }
