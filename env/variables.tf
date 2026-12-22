@@ -102,10 +102,9 @@ variable "was_secret_name" {
 }
 
 variable "was_https_enabled" {
-  description = "Enable the jihodoo.shop alias and HTTPS only after the Seoul certificate is issued"
+  description = "Publish jihodoo.shop through the ALB for reviewed WAS releases by default. Set false for HTTP health checks only."
   type        = bool
-  default     = false
-  nullable    = false
+  default     = null
 }
 
 variable "was_release" {

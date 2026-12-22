@@ -51,9 +51,10 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 5. 이전 태스크 정의는 복구를 위해 남긴다. 롤백 보존 기간을 정한 후 미사용 리비전과 이미지 정리는 별도로 진행한다. 이전에 사용한 태그를 덮어쓰지 않는다.
 
 
-### 1단계 · 인증서 발급 전 ECS 기동
+### 1단계 · ECS 기동 준비
 
-- `TFVARS_JSON`에서 기존 인프라 입력을 유지하고 `was_https_enabled`는 false로 둔다. 첫 배포 시 `WAS_CD_ENABLED`는 끈다. 새 리소스 생성은 이미지 교체만 허용하는 자동 릴리스 범위를 벗어난다.
+- 첫 배포 시 `WAS_CD_ENABLED`는 끈다. 새 리소스 생성은 이미지 교체만 허용하는 자동 릴리스 범위를 벗어난다.
+- 검토된 WAS 릴리스는 기본적으로 HTTPS와 Route 53 별칭을 함께 생성한다. 인증서가 준비됐다면 아래 시크릿을 준비하고 2단계까지 한 번에 계획한다. 인증서 발급 전에 ECS부터 기동하려면 `TFVARS_JSON`에 `"was_https_enabled": false`를 명시한다.
 - 서울 리전의 Secrets Manager에 AWS 관리 키로 암호화한 JSON 시크릿을 준비한다. 기본 이름은 `aiops/was`이며 다른 이름은 `was_secret_name`으로 지정한다. Terraform에는 이름과 ARN만 전달한다. [ECS의 JSON 키 주입](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)에 필요한 에이전트 1.37.0 이상을 사용한다. 비밀값을 바꾼 뒤에는 태스크를 교체해야 한다.
 
 | 키 | 준비 조건 |
@@ -64,13 +65,13 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
 
 - 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 계획 역할에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 적용 역할은 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
-- 기존 승인 절차로 main의 계획을 검토하고 적용한다. 1차 기동은 사설 EC2 한 대에서 태스크 한 개를 실행한다. 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. 적용 후 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404여야 한다. 이 단계에서는 ACM이나 Route 53을 조회하지 않는다.
+- 최초 기동은 사설 EC2 한 대에서 태스크 한 개를 실행한다. 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 승인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
 - 기동 실패 시 ECS 서비스 이벤트와 CloudWatch Logs의 `/ecs/<name>-was`를 확인한다. 로그 보관 기간은 7일이다. 실제 데이터와 토큰은 공유하지 않는다.
 
 ### 2단계 · jihodoo.shop HTTPS 전환
 
-1. 서울 ACM에서 도메인의 Amazon 발급 인증서가 `ISSUED`인지 확인한다. Route 53 퍼블릭 영역과 가비아 위임이 일치해야 한다. 기존 A 레코드가 있으면 충돌을 먼저 검토한다. 자동 덮어쓰기는 차단되어 있다.
-2. 기존 `TFVARS_JSON`에 `"was_https_enabled": true`를 반영해 수동 계획을 실행한다. 인증서와 퍼블릭 영역 조회, HTTPS 443 리스너, HTTP 리다이렉트, A Alias 변경을 확인한다. ACM 검증 CNAME과 가비아 네임서버는 유지한다.
+1. 현재 Terraform은 하나의 배포 계정에서 ALB, 서울 리전 ECR과 ACM, Route 53 퍼블릭 호스팅 영역을 관리하거나 조회한다. 이 계정에서 `jihodoo.shop` 인증서가 `ISSUED`이고 호스팅 영역의 네임서버가 가비아 위임과 일치하는지 확인한다. 기존 A 레코드는 자동으로 덮어쓰지 않는다.
+2. `TFVARS_JSON`에서 `was_https_enabled`를 생략하거나 `true`로 지정해 main의 수동 계획을 실행한다. HTTPS 443 리스너와 HTTP 리다이렉트를 확인한다. `module.compute.aws_route53_record.was[0]`은 퍼블릭 영역에 생성되고 별칭 대상은 ALB의 DNS 이름과 ALB의 호스팅 영역 ID를 사용해야 한다. ACM 검증 CNAME과 가비아 네임서버는 유지한다.
 3. 승인 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP의 GET 상태 점검은 기존 모니터링용으로 유지한다. 일반 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
 4. 전환에 문제가 생기면 인증서를 지우지 않고 `was_https_enabled`만 false로 되돌린 계획을 검토한다. 이때 HTTPS와 관리 대상 A Alias가 제거되어 외부 서비스 접근이 중단된다. ECS와 HTTP 상태 점검은 유지된다.
 

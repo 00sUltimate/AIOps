@@ -14,8 +14,9 @@ app_health_path              = "/healthz"
 # 검토된 태그와 다이제스트는 was-release.auto.tfvars.json에서 관리한다.
 app_image_tag   = null
 was_secret_name = "aiops/was"
-# 서울 ACM 인증서가 발급되고 HTTPS로 전환할 때만 true로 변경한다.
-was_https_enabled = false
+# 검토된 WAS 릴리스는 기본적으로 jihodoo.shop을 ALB에 연결한다.
+# 서울 ACM 인증서 발급 전에는 아래 주석을 해제한다.
+# was_https_enabled = false
 
 # PostgreSQL과 PgBouncer용 AMI를 각각 준비한 뒤 지정한다.
 storage_ami_ids               = null
