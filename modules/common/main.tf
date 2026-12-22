@@ -20,6 +20,12 @@ locals {
       destination = "pgbouncer"
       port        = 6432
     }
+    # WAS의 Flyway · Spring Batch 메타 직결 풀 (DB_DIRECT_URL) 용
+    app_to_postgres = {
+      source      = "app"
+      destination = "postgres"
+      port        = 5432
+    }
     pgbouncer_to_postgres = {
       source      = "pgbouncer"
       destination = "postgres"

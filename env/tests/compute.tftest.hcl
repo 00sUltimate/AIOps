@@ -245,14 +245,15 @@ run "db_url_from_terraform_pgbouncer" {
     app_health_path              = "/healthz"
     app_port                     = 8080
     was_db_url                   = "jdbc:postgresql://10.42.3.10:6432/tripadvisor"
+    was_db_direct_url            = "jdbc:postgresql://10.42.3.20:5432/tripadvisor"
   }
 
   assert {
     condition = (
       [for e in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment : "${e.name}=${e.value}"] ==
-      ["SERVER_PORT=8080", "DB_URL=jdbc:postgresql://10.42.3.10:6432/tripadvisor"]
+      ["SERVER_PORT=8080", "DB_URL=jdbc:postgresql://10.42.3.10:6432/tripadvisor", "DB_DIRECT_URL=jdbc:postgresql://10.42.3.20:5432/tripadvisor"]
     )
-    error_message = "A Terraform-managed PgBouncer address must reach the container as a plain DB_URL."
+    error_message = "Terraform-managed PgBouncer and PostgreSQL addresses must reach the container as plain DB_URL and DB_DIRECT_URL."
   }
 
   assert {
@@ -276,6 +277,7 @@ run "temporary_was_ignores_db_url" {
     existing_ecr_repository_name = "tripadvisor/was-api"
     app_image_tag                = "temporary-was-v1"
     was_db_url                   = "jdbc:postgresql://10.42.3.10:6432/tripadvisor"
+    was_db_direct_url            = "jdbc:postgresql://10.42.3.20:5432/tripadvisor"
   }
 
   assert {
@@ -296,6 +298,17 @@ run "reject_db_url_without_host" {
     was_db_url = "jdbc:postgresql://:6432/tripadvisor"
   }
   expect_failures = [var.was_db_url]
+}
+
+run "reject_db_direct_url_with_parameters" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_db_direct_url = "jdbc:postgresql://10.42.3.20:5432/tripadvisor?sslmode=require"
+  }
+  expect_failures = [var.was_db_direct_url]
 }
 
 run "reject_db_url_with_credentials" {
