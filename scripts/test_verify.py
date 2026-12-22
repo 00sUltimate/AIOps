@@ -40,6 +40,46 @@ class VerifyTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 check_service(data, "was:5")
 
+    CONFIG = {"cluster_name": "aiops", "service_name": "was", "task_definition_arn": "was:5",
+              "alb_dns_name": HOST, "health_path": "/healthz"}
+
+    @patch("verify.check_health")
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_waits_for_rollout(self, aws, sleep, health):
+        running = response("was:5")
+        running["services"][0]["deployments"][0]["rolloutState"] = "IN_PROGRESS"
+        old = response("was:5")
+        old["services"][0]["deployments"].append({"status": "ACTIVE", "rolloutState": "COMPLETED"})
+        aws.side_effect = [json.dumps(running), json.dumps(old), json.dumps(response("was:5"))]
+        verify(self.CONFIG)
+        self.assertEqual(aws.call_count, 3)
+        health.assert_called_once()
+
+    @patch("verify.check_health")
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_gives_up_when_rollout_never_completes(self, aws, sleep, health):
+        running = response("was:5")
+        running["services"][0]["deployments"][0]["rolloutState"] = "IN_PROGRESS"
+        aws.return_value = json.dumps(running)
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            verify(self.CONFIG)
+        self.assertEqual(aws.call_count, 24)
+        self.assertEqual(sleep.call_count, 23)
+        health.assert_not_called()
+
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_failed_rollout_is_not_retried(self, aws, sleep):
+        failed = response("was:5")
+        failed["services"][0]["deployments"][0]["rolloutState"] = "FAILED"
+        aws.return_value = json.dumps(failed)
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            verify(self.CONFIG)
+        aws.assert_called_once()
+        sleep.assert_not_called()
+
     @patch("verify.time.sleep")
     @patch("verify.subprocess.run")
     def test_recovers_after_timeout(self, curl, sleep):
