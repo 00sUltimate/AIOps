@@ -24,6 +24,7 @@ output "compute" {
   value = {
     repository_url      = module.compute.repository_url
     alb_dns_name        = module.compute.alb_dns_name
+    https_host          = module.compute.https_host
     cluster_name        = module.compute.cluster_name
     service_name        = module.compute.service_name
     task_definition_arn = module.compute.task_definition_arn

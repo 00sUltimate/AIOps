@@ -109,15 +109,15 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 
 ### 팀 백엔드 연결
 
-`env/terraform.tfvars.example`은 서울의 기존 `tripadvisor/was-api` 저장소, 포트 8080, `/healthz`를 사용한다. Terraform은 이 저장소의 정보를 읽기만 한다. 저장소와 이미지를 생성하거나 삭제하는 권한은 필요하지 않다. `app_image_tag = null`이면 저장소만 조회하고 Compute의 런타임은 만들지 않는다. 다른 모듈은 별도로 적용되므로 전체 plan을 먼저 확인한다.
+`env/was-release.auto.tfvars.json`에 실제 WAS 커밋 태그와 이미지 다이제스트가 지정되어 있다. Terraform은 이 파일을 자동으로 읽으므로 `app_image_tag = null`이어도 ECS 배포를 계획한다. 서울 리전의 기존 `tripadvisor/was-api` 저장소에서 다이제스트가 일치하는지 확인한다. 전체 계획과 [첫 배포 및 HTTPS 전환 절차](docs/deployment.md#was-릴리스)를 먼저 확인한다.
 
-1. 백엔드에서 Linux AMD64 이미지의 정확한 커밋 태그와 포트, DB 연결 및 JWT 시크릿 등 필수 실행 설정을 확인한다. 현재 태스크에는 PORT만 전달하며 비밀 값은 저장소에 커밋하지 않는다. 실행 설정이 준비되기 전까지 태그를 비워 둔다.
-2. 배포할 때는 `latest` 대신 커밋 태그를 지정한다. Terraform이 ECR에서 조회한 다이제스트로 태스크 이미지를 고정한다. 태그가 바뀌면 다음 plan에서 다른 이미지가 선택될 수 있다.
-3. ALB와 모니터링은 동일한 `app_health_path`를 사용한다. 헬스 체크 변경 시 모니터링 EC2 교체 여부를 확인한다.
+1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키 5개만 읽는다.
+2. 인증서가 검증 중이면 `was_https_enabled = false`를 유지한다. 외부에서는 ALB의 `GET /healthz`로 기동 상태만 확인한다. WAS는 사설 서브넷의 8080 포트에서 동작한다.
+3. 인증서 발급 후 `was_https_enabled = true`로 별도 계획을 검토한다. HTTPS 443과 `jihodoo.shop` A Alias가 생긴다. HTTP는 기존 모니터링용 상태 점검을 유지하고 그 외 요청을 HTTPS로 보낸다.
 
 ### 임시 WAS 실습
 
-아직 저장소가 없는 독립 환경에서는 `existing_ecr_repository_name = null`, `app_health_path = "/health"`로 아래 절차를 따른다. Terraform 관리 저장소에는 삭제 보호를 적용한다. 이미 관리하는 저장소가 있다면 외부 모드로 전환하기 전에 상태 이관 계획을 세운다. 기존 리소스 주소는 `moved`로 유지한다.
+아직 저장소가 없는 독립 환경에서만 `existing_ecr_repository_name = null`, `app_health_path = "/health"`로 아래 절차를 따른다. 실습의 모든 로컬 plan과 apply에 `-var='was_release=null'`을 추가해 검토된 릴리스를 명시적으로 제외한다. 기존 운영 환경에서 같은 옵션을 사용하면 ECS 삭제가 계획될 수 있다. Terraform 관리 저장소에는 삭제 보호를 적용한다.
 
 **`examples/temporary-was`는 ALB와 ECS 사이의 연결을 확인하기 위한 임시 WAS다.** `/`는 서비스 식별용 JSON을, `/health`는 HTTP 200을 반환한다. 나중에 실제 애플리케이션을 새 태그로 같은 ECR에 올려 전환한다. 실제 이미지도 Linux `amd64`에서 실행되고 `app_port`와 `/health`에 응답해야 한다.
 
@@ -142,7 +142,7 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
    curl.exe --fail "http://$($compute.alb_dns_name)/health"
    ```
 
-AWS에서 처음 적용할 때는 ECS 서비스에 필요한 서비스 연결 역할을 AWS가 생성할 수 있는지 확인한다. 이 단계의 ALB는 HTTP로 임시 연결을 확인한다. HTTPS 인증서, 실제 서비스 이미지 전환과 AI가 확장 그룹을 제어하는 기능은 후속 작업이다.
+AWS에서 처음 적용할 때는 ECS 서비스에 필요한 서비스 연결 역할을 AWS가 생성할 수 있는지 확인한다. 임시 WAS 실습에서는 HTTP로 연결을 확인한다.
 
 ## PostgreSQL 배치 기반
 

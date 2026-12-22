@@ -49,7 +49,7 @@ variable "app_port" {
 
 variable "app_image_tag" {
   type        = string
-  description = "Image tag already pushed to the WAS ECR repository. Null leaves the compute runtime disabled."
+  description = "Temporary image tag used only when was_release is null. Keep this null for reviewed releases."
   default     = null
 }
 
@@ -92,6 +92,20 @@ variable "app_health_path" {
     condition     = length(var.app_health_path) <= 1024 && can(regex("^/[A-Za-z0-9_./-]*$", var.app_health_path))
     error_message = "Use an absolute path such as /health or /healthz."
   }
+}
+
+variable "was_secret_name" {
+  description = "Name of the existing Secrets Manager JSON secret containing the WAS startup settings"
+  type        = string
+  default     = "aiops/was"
+  nullable    = false
+}
+
+variable "was_https_enabled" {
+  description = "Enable the jihodoo.shop alias and HTTPS only after the Seoul certificate is issued"
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "was_release" {

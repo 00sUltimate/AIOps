@@ -1,4 +1,32 @@
 mock_provider "aws" {
+  mock_data "aws_region" {
+    defaults = { name = "ap-northeast-2" }
+  }
+
+  mock_data "aws_secretsmanager_secret" {
+    defaults = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/was-abc123" }
+  }
+
+  mock_data "aws_acm_certificate" {
+    defaults = { arn = "arn:aws:acm:ap-northeast-2:123456789012:certificate/01234567-89ab-cdef-0123-456789abcdef" }
+  }
+
+  mock_data "aws_route53_zone" {
+    defaults = { zone_id = "Z1234567890" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/aiops-was-execution" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:ap-northeast-2:123456789012:log-group:/ecs/aiops-was" }
+  }
+
+  mock_resource "aws_lb_listener" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:listener/app/aiops-was/0123456789abcdef/0123456789abcdef" }
+  }
+
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
@@ -8,7 +36,10 @@ mock_provider "aws" {
   }
 
   mock_data "aws_ecr_repository" {
-    defaults = { repository_url = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/was-api" }
+    defaults = {
+      repository_url = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/was-api"
+      arn            = "arn:aws:ecr:ap-northeast-2:123456789012:repository/tripadvisor/was-api"
+    }
   }
 
   mock_data "aws_ecr_image" {
@@ -20,7 +51,11 @@ mock_provider "aws" {
   }
 
   mock_resource "aws_lb" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:loadbalancer/app/aiops-was/0123456789abcdef" }
+    defaults = {
+      arn      = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:loadbalancer/app/aiops-was/0123456789abcdef"
+      dns_name = "was-test.ap-northeast-2.elb.amazonaws.com"
+      zone_id  = "ZALB123"
+    }
   }
 
   mock_resource "aws_lb_target_group" {
@@ -100,6 +135,8 @@ run "deploy_was_from_ecr" {
       aws_lb.app[0].subnets == var.public_subnet_ids &&
       contains(aws_lb.app[0].security_groups, var.alb_security_group_id) &&
       aws_lb_listener.http[0].port == 80 &&
+      one(aws_lb_listener.http[0].default_action).type == "forward" &&
+      length(aws_iam_role.was_execution) == 0 && length(data.aws_secretsmanager_secret.was) == 0 &&
       aws_lb_target_group.app[0].target_type == "ip" && aws_lb_target_group.app[0].port == var.app_port &&
       one(aws_lb_target_group.app[0].health_check).path == "/health" &&
       one(aws_ecs_service.app[0].load_balancer).target_group_arn == aws_lb_target_group.app[0].arn &&
@@ -163,6 +200,66 @@ run "deploy_existing_was" {
     )
     error_message = "ECS must pin the selected external image by digest and check the actual application path."
   }
+
+  assert {
+    condition = (
+      length(data.aws_acm_certificate.was) == 0 && length(data.aws_route53_zone.was) == 0 &&
+      length(aws_lb_listener.https) == 0 && length(aws_route53_record.was) == 0 && output.https_host == null &&
+      one(one(aws_lb_listener.http[0].default_action).fixed_response).status_code == "404" &&
+      one(aws_lb_listener_rule.health[0].action).target_group_arn == aws_lb_target_group.app[0].arn &&
+      length(aws_lb_listener_rule.health[0].condition) == 2 &&
+      anytrue([for c in aws_lb_listener_rule.health[0].condition : try(one(one(c.path_pattern).values) == "/healthz", false)]) &&
+      anytrue([for c in aws_lb_listener_rule.health[0].condition : try(one(one(c.http_request_method).values) == "GET", false)])
+    )
+    error_message = "Bootstrap must expose only GET /healthz without requiring a certificate or domain."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_task_definition.app[0].execution_role_arn == aws_iam_role.was_execution[0].arn &&
+      aws_ecs_task_definition.app[0].memory == "768" &&
+      aws_ecs_service.app[0].health_check_grace_period_seconds == 180 &&
+      aws_cloudwatch_log_group.was[0].retention_in_days == 7 &&
+      one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).logConfiguration.logDriver == "awslogs" &&
+      one(one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment).name == "SERVER_PORT" &&
+      toset([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets : s.name]) ==
+      toset(["DB_URL", "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"]) &&
+      alltrue([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets :
+        s.valueFrom == "${data.aws_secretsmanager_secret.was[0].arn}:${s.name}::"
+      ]) &&
+      jsondecode(aws_iam_role_policy.was_execution[0].policy).Statement[0].Resource == data.aws_secretsmanager_secret.was[0].arn
+    )
+    error_message = "Only the ECS execution role should fetch the five required Spring settings at startup."
+  }
+}
+
+run "cutover_after_certificate_issued" {
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20ced22ca68c12c5001b05b020"
+    expected_image_digest        = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    app_health_path              = "/healthz"
+    app_port                     = 8080
+    was_https_enabled            = true
+  }
+  assert {
+    condition = (
+      output.https_host == "jihodoo.shop" &&
+      one(data.aws_acm_certificate.was[0].statuses) == "ISSUED" &&
+      aws_lb_listener.https[0].port == 443 && aws_lb_listener.https[0].protocol == "HTTPS" &&
+      aws_lb_listener.https[0].certificate_arn == data.aws_acm_certificate.was[0].arn &&
+      one(aws_lb_listener.https[0].default_action).target_group_arn == aws_lb_target_group.app[0].arn &&
+      one(one(aws_lb_listener.http[0].default_action).redirect).host == output.https_host &&
+      one(one(aws_lb_listener.http[0].default_action).redirect).protocol == "HTTPS" &&
+      length(aws_lb_listener_rule.health) == 1 && !data.aws_route53_zone.was[0].private_zone &&
+      aws_route53_record.was[0].name == output.https_host && !aws_route53_record.was[0].allow_overwrite &&
+      one(aws_route53_record.was[0].alias).name == output.alb_dns_name
+    )
+    error_message = "Only an issued certificate can enable the public ALB alias, HTTPS listener and canonical HTTP redirect."
+  }
 }
 
 run "reject_changed_digest" {
@@ -176,7 +273,31 @@ run "reject_changed_digest" {
     existing_ecr_repository_name = "tripadvisor/was-api"
     app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
     expected_image_digest        = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    app_port                     = 8080
+    app_health_path              = "/healthz"
   }
 
   expect_failures = [data.aws_ecr_image.app[0]]
+}
+
+run "reject_https_without_reviewed_release" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_https_enabled = true
+  }
+  expect_failures = [output.https_host]
+}
+
+run "reject_invalid_secret_name" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_secret_name = "not a secret name"
+  }
+  expect_failures = [var.was_secret_name]
 }

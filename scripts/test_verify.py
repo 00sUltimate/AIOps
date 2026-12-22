@@ -58,6 +58,19 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(curl.call_count, 6)
 
     @patch("verify.subprocess.run")
+    @patch("verify.subprocess.check_output", return_value=json.dumps(response("was:4")))
+    def test_verified_https_only_after_cutover(self, aws, curl):
+        curl.return_value = SimpleNamespace(returncode=0, stdout="200")
+        verify({"cluster_name": "aiops", "service_name": "was", "task_definition_arn": "was:4",
+                "alb_dns_name": HOST, "health_path": "/healthz", "https_host": "jihodoo.shop"})
+        self.assertEqual([c.args[0][-1] for c in curl.call_args_list],
+                         [f"http://{HOST}/healthz", "https://jihodoo.shop/healthz"])
+        self.assertNotIn("--insecure", curl.call_args.args[0])
+        with self.assertRaises(SystemExit):
+            check_health("untrusted.example.org", "/healthz", https=True)
+        self.assertEqual(curl.call_count, 2)
+
+    @patch("verify.subprocess.run")
     def test_rejects_unexpected_host(self, curl):
         with self.assertRaises(SystemExit):
             check_health("untrusted.example.org", "/healthz")

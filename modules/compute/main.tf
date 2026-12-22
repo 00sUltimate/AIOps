@@ -1,5 +1,8 @@
 locals {
   deploy_app     = var.app_image_tag != null
+  reviewed_was   = local.deploy_app && var.expected_image_digest != null
+  https          = local.reviewed_was && var.was_https_enabled
+  domain         = "jihodoo.shop"
   use_existing   = var.existing_ecr_repository_name != null
   repository_url = local.use_existing ? data.aws_ecr_repository.existing[0].repository_url : aws_ecr_repository.app[0].repository_url
 }
@@ -41,6 +44,10 @@ data "aws_ecr_image" "app" {
     precondition {
       condition     = var.expected_image_digest == null || var.existing_ecr_repository_name == "tripadvisor/was-api"
       error_message = "Reviewed WAS releases must use tripadvisor/was-api."
+    }
+    precondition {
+      condition     = !local.reviewed_was || (var.app_port == 8080 && var.app_health_path == "/healthz")
+      error_message = "TripAdvisor requires the application port 8080 and /healthz."
     }
     postcondition {
       condition     = var.expected_image_digest == null || self.image_digest == var.expected_image_digest
