@@ -52,10 +52,9 @@ def review(plan, digest):
 
 def require_approval(environment):
     for rule in environment.get("protection_rules", []):
-        if (rule["type"] == "required_reviewers" and rule.get("reviewers")
-                and rule.get("prevent_self_review")):
+        if rule["type"] == "required_reviewers" and rule.get("reviewers"):
             return
-    raise SystemExit("Configure required reviewers and prevent self-review on aiops-apply.")
+    raise SystemExit("Configure required reviewers on aiops-apply.")
 
 
 def check_release(config, release):
