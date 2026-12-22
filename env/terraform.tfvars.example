@@ -42,7 +42,7 @@ was_db_name = "tripadvisor"
 # redis_image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 redis_image_digest = null
 # 데이터 계층 시크릿. storage_images를 지정하면 Storage도 여기서 PG_REPLICATION_PASSWORD · PG_MONITOR_PASSWORD를 읽는다.
-redis_secret_name = "aiops/data"
+data_secret_name = "aiops/data"
 # 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Redis EC2만 교체된다.
 redis_boot_generation = 0
 

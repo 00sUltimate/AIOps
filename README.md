@@ -156,13 +156,13 @@ postgres_data_volume_size_gib = 20
 ```
 
 - **DB 계정**: 두 EC2가 부팅할 때마다 `was_secret_name` 시크릿(기본 `aiops/was`)의 `DB_USERNAME` · `DB_PASSWORD`를 읽어 앱 계정으로 쓴다. Terraform은 시크릿 ARN만 다루고 값은 user data · 상태 · 로그에 남지 않는다. 이미지가 요구하는 나머지 계정 중 `postgres` 관리자와 PgBouncer `pgstats`의 비밀번호는 호스트에서 무작위로 만든다. `DB_USERNAME`이 이 둘이나 아래 `replicator` · `pgmonitor`와 같으면 부팅이 실패한다. DB 이름은 `was_db_name`이다.
-- **복제 · 모니터 계정**: PostgreSQL EC2는 데이터 계층 시크릿(`redis_secret_name`, 기본 `aiops/data`)의 `PG_REPLICATION_PASSWORD`를 `replicator`, `PG_MONITOR_PASSWORD`를 `pgmonitor`의 비밀번호로 쓴다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝난다. DB 컨테이너가 시작될 때마다 `aiops-postgres-accounts` 서비스가 두 계정의 비밀번호를 시크릿 값으로 맞추므로 이미 초기화된 볼륨에도 반영된다. 실패하면 부팅은 `FAIL accounts`로 끝나고, 재부팅 뒤의 실패는 이 서비스가 계속 재시도하며 journal에 남긴다. 값을 바꾸면 PostgreSQL EC2를 재부팅해야 반영된다.
+- **복제 · 모니터 계정**: PostgreSQL EC2는 데이터 계층 시크릿(`data_secret_name`, 기본 `aiops/data`)의 `PG_REPLICATION_PASSWORD`를 `replicator`, `PG_MONITOR_PASSWORD`를 `pgmonitor`의 비밀번호로 쓴다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝난다. DB 컨테이너가 시작될 때마다 `aiops-postgres-accounts` 서비스가 두 계정의 비밀번호를 시크릿 값으로 맞추므로 이미 초기화된 볼륨에도 반영된다. 실패하면 부팅은 `FAIL accounts`로 끝나고, 재부팅 뒤의 실패는 이 서비스가 계속 재시도하며 journal에 남긴다. 시크릿 값을 바꾸면 DB 컨테이너가 다음에 시작될 때(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 반영되므로, 시크릿만 먼저 바꿔 두면 예고 없는 DB 재시작 때 비밀번호가 바뀌어 옛 값을 쓰는 복제본 · 원격 수집기의 인증이 깨질 수 있다.
 - **지표 수집기**: `storage_exporter_images`에 다이제스트를 넣은 수집기만 뜬다. 두 호스트의 node(9100), PostgreSQL 호스트의 postgres(9187), PgBouncer 호스트의 pgbouncer(9127)이고 이미지는 DockerSource의 수집기 정의와 같은 공개 이미지다. 준비 게이트 뒤에 별도 systemd 서비스로 시작하므로 수집기의 pull · 기동 실패는 `READY`를 막지 않고 30초마다 재시도한다. 수집기 포트를 여는 보안 그룹 규칙은 아직 없어 호스트 밖에서는 닿지 않는다.
 - **DB 비밀번호 변경 주의**: 앱 계정과 DB는 데이터 볼륨의 첫 초기화 때만 만들어진다. 그 뒤 시크릿의 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남고, PgBouncer는 다음 재시작부터 새 비밀번호로 접속해 인증이 깨진다. 비밀번호를 바꾸려면 PostgreSQL 계정도 같은 값으로 바꿔야 한다.
 - **데이터 볼륨**: PostgreSQL용 암호화 EBS는 EC2와 별개로 관리하고 같은 AZ의 PostgreSQL EC2에만 연결한다. 부팅 스크립트는 파일시스템이 없을 때만 만들고 `/srv/postgres/pgdata`를 PGDATA로 쓴다. 볼륨이 마운트되지 않으면 컨테이너를 시작하지 않는다. 볼륨을 삭제하거나 교체하면 AWS가 마지막 스냅샷을 남긴다(`final_snapshot`). 스냅샷은 자동으로 지워지지 않으므로 필요 없으면 직접 정리한다.
 - **준비 게이트**: 각 EC2는 단계별 실패와 완료를 시리얼 콘솔에 `AIOPS-STORAGE <역할> FAIL <단계>` · `READY` 줄로 남긴다. apply는 호스트별 게이트로 각 EC2가 `READY`를 남길 때까지 최대 15분 기다리고(교체된 호스트만 다시 기다린다), 실패 줄이나 시간 초과면 단계 이름과 함께 실패한다. PostgreSQL은 앱 계정으로 자기 사설 IP에 `SELECT 1`이 되고 복제 · 모니터 계정의 비밀번호가 반영되어야, PgBouncer는 6432를 수신해야 준비된 것으로 본다. WAS 작업 정의와 서비스는 이 게이트 뒤에 만들어진다. 부팅 로그는 EC2의 `/var/log/aiops-storage.log`에 있다.
 - **AMI와 교체**: 처음 만들 때의 최신 AL2023을 쓰고 이후 AMI 갱신은 무시한다(DB 호스트가 교체되지 않게). user data가 바뀌면 EC2가 교체되고 데이터는 볼륨에 남는다.
-  - 두 호스트가 함께 교체되는 변경: 부팅 템플릿(`modules/storage/bootstrap.sh.tftpl`) · `credentials.py` 수정, `region` · `was_secret_name` · `was_db_name` · `redis_secret_name` 변경, `storage_exporter_images`의 `node` · `postgres` 변경, `storage_boot_generation` 증가, PostgreSQL 이미지 다이제스트 변경(PostgreSQL이 교체되면 PgBouncer도 새 주소를 받아 교체된다).
+  - 두 호스트가 함께 교체되는 변경: 부팅 템플릿(`modules/storage/bootstrap.sh.tftpl`) · `credentials.py` 수정, `region` · `was_secret_name` · `was_db_name` · `data_secret_name` 변경, `storage_exporter_images`의 `node` · `postgres` 변경, `storage_boot_generation` 증가, PostgreSQL 이미지 다이제스트 변경(PostgreSQL이 교체되면 PgBouncer도 새 주소를 받아 교체된다).
   - PgBouncer만 교체되는 변경: PgBouncer 이미지 다이제스트, `storage_exporter_images`의 `pgbouncer` 변경.
 - **부팅 실패 뒤 복구**: 부팅 스크립트는 인스턴스마다 한 번만 돈다. 일시 오류는 스크립트가 몇 번 다시 시도하지만, 그래도 `FAIL` 줄이 남으면 같은 인스턴스로는 다음 apply도 실패한다. 원인을 고친 뒤 `storage_boot_generation`을 1 올려 다시 적용하면 두 호스트가 새로 만들어지고 데이터 볼륨은 유지된다.
 - **삭제 뒤 다시 올리기**: destroy가 남긴 스냅샷은 다음 적용에서 복원하지 않는다. 다시 올리면 새 빈 볼륨으로 시작해 앱 계정과 DB를 처음부터 만든다. 데이터가 필요하면 스냅샷에서 직접 복원해야 한다.
@@ -178,11 +178,11 @@ env는 이 모듈로 Redis 한 대를 기본 AZ의 Data private 서브넷에 올
 
 ```hcl
 redis_image_digest    = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-redis_secret_name     = "aiops/data"
+data_secret_name      = "aiops/data"
 redis_boot_generation = 0
 ```
 
-- **비밀번호**: Redis EC2는 `redis_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
+- **비밀번호**: Redis EC2는 `data_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
 - **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만 받고, 부팅용 80 · 443 egress만 연다.
 - **준비 확인**: 컨테이너 안에서 비밀번호로 인증한 `redis-cli ping`이 `PONG`을 돌려줘야 준비된 것으로 본다. WAS 작업 정의는 이 게이트 뒤에 만들어진다.
 - **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다. 교체되는 동안(옛 EC2 삭제 → 새 EC2 준비 → WAS 작업 정의 갱신) WAS는 사라진 주소를 가리켜 캐시 조회가 실패하고 DB로 조회한다.

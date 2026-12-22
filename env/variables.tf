@@ -92,7 +92,7 @@ variable "redis_image_digest" {
   }
 }
 
-variable "redis_secret_name" {
+variable "data_secret_name" {
   type        = string
   description = "Data tier Secrets Manager JSON secret: REDIS_PASSWORD for the Redis host, PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD for the storage hosts"
   default     = "aiops/data"

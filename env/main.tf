@@ -57,7 +57,7 @@ module "storage" {
   images                        = var.storage_images
   region                        = var.region
   was_secret_name               = var.was_secret_name
-  data_secret_name              = var.redis_secret_name
+  data_secret_name              = var.data_secret_name
   exporter_images               = var.storage_exporter_images
   db_name                       = var.was_db_name
   boot_generation               = var.storage_boot_generation
@@ -80,7 +80,7 @@ module "redis" {
   security_group_id = module.common.security_group_ids.redis
   instance_type     = "t3.micro"
   image             = { repository = "tripadvisor/redis", digest = var.redis_image_digest }
-  secret_name       = var.redis_secret_name
+  secret_name       = var.data_secret_name
   secret_env        = { REDIS_PASSWORD = "REDIS_PASSWORD" }
   ready_command     = "docker exec redis sh -c 'REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping' | grep -qx PONG"
   boot_generation   = var.redis_boot_generation

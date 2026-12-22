@@ -44,6 +44,29 @@ run "plan_release_with_managed_pgbouncer" {
   }
 }
 
+run "wire_data_secret_and_exporters_into_storage" {
+  command = plan
+  variables {
+    storage_images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+    data_secret_name = "aiops/data-other"
+    storage_exporter_images = {
+      node      = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      pgbouncer = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  }
+  assert {
+    condition = (
+      module.storage.data_secret_name == "aiops/data-other" &&
+      toset(module.storage.exporters["postgres"]) == toset(["node"]) &&
+      toset(module.storage.exporters["pgbouncer"]) == toset(["node", "pgbouncer"])
+    )
+    error_message = "The data secret name and the exporter digests must reach the storage module."
+  }
+}
+
 run "reject_invalid_db_name" {
   command = plan
   variables {
