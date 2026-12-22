@@ -47,3 +47,8 @@ output "was_environment" {
   description = "Plain environment variables of the WAS container once the runtime is enabled"
   value       = local.deploy_app ? { for entry in jsondecode(aws_ecs_task_definition.app[0].container_definitions)[0].environment : entry.name => entry.value } : null
 }
+
+output "target_group_arn" {
+  description = "ALB target group of the WAS, available before the ECS service is stable. Null while the runtime is disabled."
+  value       = one(aws_lb_target_group.app[*].arn)
+}

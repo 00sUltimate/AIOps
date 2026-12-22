@@ -202,8 +202,8 @@ module "observability" {
   security_group_id           = lookup(module.common.security_group_ids, "monitoring", null)
   vpc_id                      = module.network.vpc_id
   was_service                 = module.compute.was_service
-  alertmanager_webhook_url    = var.alertmanager_webhook_url
-  alertmanager_webhook_secret = var.alertmanager_webhook_secret
+  alertmanager_webhook_url    = local.alertmanager_webhook.url
+  alertmanager_webhook_secret = local.alertmanager_webhook.secret
 }
 
 moved {
@@ -232,5 +232,6 @@ module "common" {
   nginx_enabled      = var.nginx_image_digest != null
   mongodb_enabled    = var.mongodb_image_digest != null
   monitoring_enabled = var.observability_images != null
+  core_enabled       = var.core_image_digest != null
   nginx_exclusive    = var.nginx_exclusive
 }

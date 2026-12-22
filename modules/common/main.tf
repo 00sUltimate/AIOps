@@ -8,10 +8,11 @@ locals {
     nginx      = "Single entry to the data tier"
     mongodb    = "Private MongoDB store of the core"
     monitoring = "Monitoring host accessed through Session Manager"
+    core       = "AIOps core reached only by the monitoring host"
   }
-  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled, mongodb = var.mongodb_enabled, monitoring = var.monitoring_enabled }
+  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled, mongodb = var.mongodb_enabled, monitoring = var.monitoring_enabled, core = var.core_enabled }
   security_groups    = { for workload, description in local.all_security_groups : workload => description if lookup(local.optional_workloads, workload, true) }
-  web_workloads      = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx", "mongodb", "monitoring"])
+  web_workloads      = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx", "mongodb", "monitoring", "core"])
 
   web_ports = toset(["80", "443"])
 
@@ -25,6 +26,22 @@ locals {
 
   # 각 연결은 출발지 egress와 목적지 ingress에 같은 포트를 적용한다.
   all_connections = merge(local.scrape_connections, {
+    # Alertmanager 웹훅. 콘솔도 같은 포트지만 다른 곳에는 열지 않는다.
+    monitoring_to_core = {
+      source      = "monitoring"
+      destination = "core"
+      port        = 8080
+    }
+    core_to_monitoring = {
+      source      = "core"
+      destination = "monitoring"
+      port        = 9090
+    }
+    core_to_mongodb = {
+      source      = "core"
+      destination = "mongodb"
+      port        = 27017
+    }
     alb_to_app = {
       source      = "alb"
       destination = "app"
@@ -140,7 +157,7 @@ resource "aws_vpc_security_group_egress_rule" "app_web" {
   to_port           = tonumber(each.key)
 }
 
-# 데이터 호스트와 모니터링 호스트는 부팅 때 NAT를 거쳐 패키지 · 이미지 · AWS API를 받는다.
+# 데이터 · 모니터링 · 코어 호스트는 부팅 때 NAT를 거쳐 패키지 · 이미지 · AWS API를 받는다. 코어는 실행 중에도 AWS API와 LLM을 부른다.
 resource "aws_vpc_security_group_egress_rule" "data_web" {
   for_each = {
     for rule in setproduct(local.web_workloads, local.web_ports) :

@@ -30,3 +30,14 @@ output "wiring" {
     exporters          = var.exporters
   }
 }
+
+# 준비 게이트에 의존하지 않아야 이 주소를 쓰는 쪽이 호스트의 부팅을 기다리거나 함께 실패하지 않는다.
+output "stable_ip" {
+  description = "Private IPv4 address of the separate network interface, available before the host is ready. Null without stable_address."
+  value       = one(aws_network_interface.this[*].private_ip)
+}
+
+output "role_name" {
+  description = "IAM role of the host, for attaching the permissions its container needs"
+  value       = aws_iam_role.this.name
+}

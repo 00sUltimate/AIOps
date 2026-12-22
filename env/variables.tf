@@ -227,7 +227,7 @@ variable "observability_images" {
 
 variable "alertmanager_webhook_url" {
   type        = string
-  description = "Webhook URL that receives alerts. It is written into the user data, so never put a secret in it. Alertmanager runs only with both this and alertmanager_webhook_secret."
+  description = "Webhook URL that receives alerts. It is written into the user data, so never put a secret in it. Alertmanager runs only with both this and alertmanager_webhook_secret. Leave both null with core_image_digest."
   default     = null
 
   validation {
@@ -350,4 +350,73 @@ variable "web_api_origin_domain" {
   description = "HTTPS domain that CloudFront forwards /api/* to. It must match the deployed WAS domain."
   default     = "api.jihodoo.shop"
   nullable    = false
+}
+
+variable "core_image_digest" {
+  type        = string
+  description = "ECR digest of tripadvisor/infcore. Null skips the core host, its permissions and its security group. Setting it also points Alertmanager at the core. Needs observability_images and mongodb_image_digest."
+  default     = null
+
+  validation {
+    condition     = var.core_image_digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", var.core_image_digest))
+    error_message = "core_image_digest must be a SHA-256 digest such as sha256:<64 hex>."
+  }
+
+  validation {
+    condition     = var.core_image_digest == null || (var.observability_images != null && var.mongodb_image_digest != null)
+    error_message = "core_image_digest needs both observability_images and mongodb_image_digest, because the core reads Prometheus and does not start without MongoDB."
+  }
+
+  validation {
+    condition     = var.core_image_digest == null || (var.alertmanager_webhook_url == null && var.alertmanager_webhook_secret == null)
+    error_message = "core_image_digest sets the Alertmanager webhook itself. Leave alertmanager_webhook_url and alertmanager_webhook_secret null."
+  }
+}
+
+variable "core_secret_name" {
+  type        = string
+  description = "Secrets Manager JSON secret of the core: AIOPS_CONSOLE_PASSWORD, AIOPS_WEBHOOK_TOKEN, MONGO_CORE_USER, MONGO_CORE_PASSWORD, and AIOPS_LLM_API_KEY with core_llm. Alertmanager reads the webhook token from it too."
+  default     = "aiops/core"
+  nullable    = false
+}
+
+variable "core_mode" {
+  type        = string
+  description = "OFF ignores alerts, DRY_RUN only records decisions, AUTO also changes the WAS service"
+  default     = "DRY_RUN"
+  nullable    = false
+
+  validation {
+    condition     = contains(["OFF", "DRY_RUN", "AUTO"], var.core_mode)
+    error_message = "core_mode must be OFF, DRY_RUN or AUTO."
+  }
+}
+
+variable "core_llm" {
+  type = object({
+    base_url = string
+    model    = string
+  })
+  description = "OpenAI-compatible gateway on port 80 or 443 and its model. Both are written into the user data. The API key is AIOPS_LLM_API_KEY in core_secret_name. Null records every decision as NO_ACTION."
+  default     = null
+
+  # 빈 값이거나 보안 그룹이 막는 포트면 배포는 성공하고 모든 판단이 NO_ACTION이 된다. 계정 정보는 user data에 평문으로 남는다.
+  validation {
+    condition = var.core_llm == null ? true : (
+      can(regex("^https?://[A-Za-z0-9.-]+(:(80|443))?(/[^[:space:]]*)?$", var.core_llm.base_url)) && can(regex("^[^[:space:]]+$", var.core_llm.model))
+    )
+    error_message = "core_llm needs an http(s) base_url on port 80 or 443 without credentials, and a model name, both without whitespace."
+  }
+}
+
+variable "core_boot_generation" {
+  type        = number
+  description = "Raise to replace the core host after a failed boot or to apply changed secret values. The private address is kept."
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.core_boot_generation >= 0 && floor(var.core_boot_generation) == var.core_boot_generation
+    error_message = "core_boot_generation must be a non-negative integer."
+  }
 }

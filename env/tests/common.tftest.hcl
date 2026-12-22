@@ -299,3 +299,59 @@ run "common_security_with_monitoring_alone" {
     error_message = "A disabled workload must have no metrics rule."
   }
 }
+
+run "common_security_with_core" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name               = "aiops"
+    vpc_id             = "vpc-0123456789abcdef0"
+    mongodb_enabled    = true
+    monitoring_enabled = true
+    core_enabled       = true
+  }
+
+  # 이름이 아니라 코어 보안 그룹에 붙은 규칙 전부를 본다.
+  assert {
+    condition = (
+      {
+        for name, rule in merge(aws_vpc_security_group_ingress_rule.internal, aws_vpc_security_group_ingress_rule.alb_public) : name =>
+        "${rule.referenced_security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        if rule.security_group_id == output.security_group_ids.core
+        } == {
+        monitoring_to_core = "${output.security_group_ids.monitoring}:tcp:8080-8080"
+      } &&
+      {
+        for name, rule in aws_vpc_security_group_egress_rule.internal : name =>
+        "${rule.referenced_security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        if rule.security_group_id == output.security_group_ids.core
+        } == {
+        core_to_monitoring = "${output.security_group_ids.monitoring}:tcp:9090-9090"
+        core_to_mongodb    = "${output.security_group_ids.mongodb}:tcp:27017-27017"
+      } &&
+      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.core]) == toset(["core-80", "core-443"])
+    )
+    error_message = "The core must accept only the webhook from the monitoring host and reach only Prometheus, MongoDB and the web."
+  }
+
+  # 위 단언은 이름을 아는 리소스만 본다. 다른 리소스로 여는 ingress는 소스로 막는다.
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.internal) > 0 &&
+      regexall("\"aws_vpc_security_group_ingress_rule\" \"([^\"]+)\"", file("../modules/common/main.tf"))[*][0] == tolist(["alb_public", "internal"]) &&
+      !can(regex("aws_security_group_rule|\\bingress\\s*(\\{|=)", file("../modules/common/main.tf")))
+    )
+    error_message = "A new kind of ingress rule must be added to the core assertion above."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.internal["monitoring_to_core"].security_group_id == output.security_group_ids.monitoring &&
+      aws_vpc_security_group_ingress_rule.internal["core_to_monitoring"].security_group_id == output.security_group_ids.monitoring &&
+      aws_vpc_security_group_ingress_rule.internal["core_to_mongodb"].security_group_id == output.security_group_ids.mongodb
+    )
+    error_message = "Every core connection must also be opened on the other endpoint."
+  }
+}

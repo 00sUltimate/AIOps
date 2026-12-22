@@ -23,6 +23,7 @@ AIOps/
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── docs/
 │   ├── bootstrap.md               # bootstrap 워크플로 설정·실행·복구 절차
+│   ├── core.md                    # 코어 켜기·확인·비밀값 교체 절차
 │   ├── deployment.md              # AWS 인증, 배포 승인, 복구 운영 절차
 │   └── was-monitoring.md          # 모니터링 호스트 켜기 및 SSM 접속 절차
 ├── env/                          # 실제 인프라 배포의 루트 모듈
@@ -30,13 +31,15 @@ AIOps/
 │   ├── was-release.auto.tfvars.json # 검토한 WAS 태그와 다이제스트
 │   ├── backend.hcl.example        # S3 상태 저장 위치·잠금 설정 예시
 │   ├── backend.tf                 # Terraform S3 backend 선언
+│   ├── core.tf                    # 코어 호스트·조치 권한·Alertmanager 웹훅 연결
 │   ├── main.tf                    # 하위 모듈 호출·연결
-│   ├── outputs.tf                 # 네트워크·공통 보안·Compute·Storage·Observability 출력
+│   ├── outputs.tf                 # 네트워크·공통 보안·Compute·Storage·Observability·코어 출력
 │   ├── providers.tf               # AWS 리전·기본 태그 설정
 │   ├── terraform.tfvars.example   # 실제 배포 입력값 예시
 │   ├── tests/
 │   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
+│   │   ├── core.tftest.hcl         # 코어의 배선·조치 권한·켜짐 조건 테스트
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   │   ├── observability.tftest.hcl # 모니터링 호스트의 이미지·권한·게시 주소 테스트
 │   │   ├── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
