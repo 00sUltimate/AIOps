@@ -23,7 +23,7 @@ AIOps/
 │   └── versions.tf                # Terraform·Provider 버전 제약
 ├── docs/
 │   ├── bootstrap.md               # bootstrap 워크플로 설정·실행·복구 절차
-│   ├── deployment.md              # OIDC, 배포 승인, 복구 운영 절차
+│   ├── deployment.md              # AWS 인증, 배포 승인, 복구 운영 절차
 │   └── was-monitoring.md          # WAS 모니터링 및 SSM 접속 절차
 ├── env/                          # 실제 인프라 배포의 루트 모듈
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록

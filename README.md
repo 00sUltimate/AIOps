@@ -152,7 +152,7 @@ PostgreSQL용 암호화 EBS는 데이터 EC2와 별개로 관리한다. 같은 A
 
 ## GitHub Actions 배포 준비
 
-[OIDC 역할과 환경별 승인 설정](docs/deployment.md)을 참고한다. 기본값에서는 인증용 리소스를 생성하지 않는다.
+[AWS 인증과 환경별 승인 설정](docs/deployment.md)을 참고한다. `deploy.yml`은 정적 키 secret으로 인증한다. 기본값에서는 bootstrap이 인증용 리소스를 생성하지 않는다.
 
 ## 검증
 
