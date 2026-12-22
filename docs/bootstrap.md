@@ -4,6 +4,14 @@
 
 GitHub Actions의 **Bootstrap state** 워크플로(`.github/workflows/bootstrap.yml`)를 main에서 수동으로 실행한다. 로직은 `scripts/bootstrap.py`에 있다. push, PR, 예약 실행은 없고, main이 아닌 ref나 다른 저장소에서는 작업이 실행되지 않는다. env 배포(`deploy.yml`)와 같은 동시 실행 그룹을 사용하므로 두 워크플로는 차례로 실행된다.
 
+## 기존 리소스 사전 점검
+
+상태 저장소가 이미 있는지 모르면 먼저 `PROJECT_ACCOUNT`와 아래의 `aiops-bootstrap` 승인 규칙, AWS 키를 설정한다. **Actions → AWS deployment preflight → Run workflow**에서 main을 선택한다. 승인 후 계정이 일치할 때만 서울 리전과 전역 서비스의 메타데이터를 조회한다. Terraform은 실행하지 않는다.
+
+- S3는 이름에 `aiops` 또는 `tfstate`가 있는 버킷을 최대 10개까지 검사한다. 두 상태 파일의 존재 여부만 확인한다. DynamoDB는 기본 잠금 테이블과 이름에 프로젝트 또는 상태 키워드 및 `lock`이 있는 테이블을 확인한다.
+- 기본 이름의 OIDC 역할과 IAM 정책, WAS 시크릿 메타데이터, 릴리스 이미지 다이제스트, `was-` 접두사의 ALB, 발급된 ACM 인증서, 퍼블릭 호스팅 영역을 확인한다. 공개 로그에는 조회 결과의 이름이나 ARN을 출력하지 않는다.
+- `unknown`은 권한 부족 등으로 판별하지 못한 항목이다. 성공 표시는 조회 절차가 끝났다는 뜻이다. 이름 규칙이 다른 리소스나 다른 계정의 영역은 누락될 수 있으므로 결과만 보고 새 상태 저장소를 만들지 않는다.
+
 ## 준비
 
 ### GitHub 설정
