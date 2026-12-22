@@ -33,3 +33,10 @@ variable "redis_enabled" {
   default     = false
   nullable    = false
 }
+
+variable "nginx_enabled" {
+  type        = bool
+  description = "Create the Nginx security group and route every app connection to the data tier through it instead of directly"
+  default     = false
+  nullable    = false
+}

@@ -36,3 +36,8 @@ output "task_definition_arn" {
   description = "Expected task definition revision even if ECS falls back to an older revision"
   value       = one(aws_ecs_task_definition.app[*].arn)
 }
+
+output "was_environment" {
+  description = "Plain environment variables of the WAS container once the runtime is enabled"
+  value       = local.deploy_app ? { for entry in jsondecode(aws_ecs_task_definition.app[0].container_definitions)[0].environment : entry.name => entry.value } : null
+}

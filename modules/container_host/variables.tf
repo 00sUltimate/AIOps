@@ -66,18 +66,24 @@ variable "environment" {
 
 variable "secret_name" {
   type        = string
-  description = "Secrets Manager JSON secret read on the host at every container start"
-  nullable    = false
+  description = "Secrets Manager JSON secret read on the host at every container start. Null skips it and its permission."
+  default     = null
 }
 
 variable "secret_env" {
   type        = map(string)
   description = "Container environment variable name to the key of secret_name whose value it receives"
+  default     = {}
   nullable    = false
 
   validation {
     condition     = alltrue([for key in keys(var.secret_env) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", key))])
     error_message = "secret_env keys must be shell-style variable names."
+  }
+
+  validation {
+    condition     = length(var.secret_env) == 0 || var.secret_name != null
+    error_message = "secret_env needs secret_name."
   }
 }
 

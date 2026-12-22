@@ -45,8 +45,12 @@ cat >/usr/local/sbin/aiops-host-env <<'ENV'
 set -Eeuo pipefail
 umask 077
 install -d -m 0700 /run/aiops-host
+%{ if secret_arn == null ~}
+echo '{}' |
+%{ else ~}
 aws secretsmanager get-secret-value --region ${region} --secret-id '${secret_arn}' \
   --query SecretString --output text |
+%{ endif ~}
   python3 /opt/aiops-host/env_file.py /opt/aiops-host/config.json >/run/aiops-host/${name}.env.tmp
 mv /run/aiops-host/${name}.env.tmp /run/aiops-host/${name}.env
 ENV

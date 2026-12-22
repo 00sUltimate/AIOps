@@ -47,6 +47,11 @@ output "redis" {
   value       = length(module.redis) == 0 ? null : { host = module.redis[0].private_ip, port = 6379 }
 }
 
+output "nginx" {
+  description = "Private address of the single entry to the data tier (6432, 5432, 6379), null while disabled"
+  value       = local.nginx_host
+}
+
 output "observability" {
   description = "WAS probe target and monitoring host for Session Manager"
   value = {
