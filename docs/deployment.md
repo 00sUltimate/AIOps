@@ -1,33 +1,46 @@
 # 인프라 배포 준비
 
-## GitHub OIDC와 승인
+## AWS 인증과 승인
 
-OIDC를 사용하면 실행 중인 GitHub 작업이 저장소와 환경을 증명하고 AWS에서 일시적으로 역할을 빌린다. 개인 CSV나 백엔드 키를 이 저장소의 Secrets에 복사하지 않는다. PR 검사는 이 역할을 사용하지 않는다.
+`deploy.yml`은 IAM 사용자 하나의 정적 액세스 키로 AWS에 인증한다. plan과 apply 작업이 같은 키를 쓰므로 두 단계의 AWS 권한은 같다. 이전의 "plan은 읽기 전용 역할" 분리는 없고, plan 단계도 apply와 같은 변경 권한을 가진다. 두 작업의 구분은 GitHub 환경의 승인 규칙이 맡는다. PR 검사는 이 키를 사용하지 않는다.
 
-1. AIOps의 Settings → Environments에서 `aiops-plan`, `aiops-apply`를 만든다. **두 환경 모두** 배포 가능 브랜치를 `main`으로 제한하고 태그를 허용하지 않는다. apply에는 다른 팀원의 필수 승인, 자기 승인 금지, 관리자 우회 금지를 설정한다. main에도 PR 리뷰와 CI 성공을 요구한다. 이 보호가 없으면 환경 이름만으로 브랜치를 보장할 수 없으므로 역할을 활성화하지 않는다.
-2. 조직의 [OIDC subject 형식](https://docs.github.com/en/actions/reference/security/oidc)을 확인한다. 기본 설정은 GitHub의 소유자·저장소 숫자 ID를 포함한다. 기존 이름 기반 형식인 경우에만 `immutable_subject = false`를 사용한다. 신뢰 대상에 와일드카드는 허용하지 않는다.
-3. AWS 관리자가 인프라 조회용과 적용용 고객 관리 정책을 각각 검토해 준비한다. 조회 정책은 Terraform이 읽는 EC2, ELB, ECS, ECR, Auto Scaling, IAM 리소스와 공개 SSM AMI 경로 조회에 한정한다. 적용 정책은 관리할 리소스의 변경과 지정한 EC2 역할의 PassRole 등 필요한 권한만 부여한다. CI 역할 자체의 변경, 조직 관리, 임의 정책 연결, 상태 버킷 변경 권한은 포함하지 않는다. 이 정책은 계정별 검토가 필요하므로 자동 생성하지 않는다.
-4. 실제 계정 번호와 정책 ARN을 로컬 `bootstrap/terraform.tfvars`에 설정한다. 기존 공급자가 있으면 재사용한다. IAM의 GitHub 공급자가 없을 때만 `create_provider = true`로 둔다.
+필요한 값은 다음과 같다.
 
-```hcl
-github_actions = {
-  account_id       = "123456789012"
-  plan_policy_arn  = "arn:aws:iam::123456789012:policy/aiops-read"
-  apply_policy_arn = "arn:aws:iam::123456789012:policy/aiops-provision"
-  create_provider  = false
-}
-```
+| 종류 | 이름 | 용도 |
+| --- | --- | --- |
+| Secret | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 배포용 IAM 사용자의 정적 키 |
+| Secret | `TFVARS_JSON` | 검토한 환경 입력 |
+| Variable | `PROJECT_ACCOUNT`, `STATE_BUCKET`, `LOCK_TABLE` | 배포 계정, 상태 버킷, 잠금 테이블 |
+| Environment | `aiops-plan`, `aiops-apply` | 각각 plan, apply 작업이 사용 |
 
-5. 기존 bootstrap 상태를 가진 담당자 한 명이 계획을 검토한 뒤 적용한다. `terraform -chdir=bootstrap output github_role_arns`로 환경별 역할 ARN을 확인한다. 원격 상태의 `aiops/terraform.tfstate` 객체는 plan에서 읽기, apply에서 읽기·쓰기를 허용한다. 두 역할은 버킷 목록 조회와 지정 테이블의 잠금 처리를 할 수 있다. 첨부하는 추가 정책이 이 범위를 넓히지 않는지 확인한다.
+키는 **환경 secret**으로 `aiops-plan`과 `aiops-apply`에 각각 등록한다. 그러면 환경의 브랜치 규칙과 승인 규칙을 통과한 작업만 키를 읽는다. 저장소 수준 secret에 두면 다음이 가능해진다.
 
-기본값 `github_actions = null`은 최초 적용 시 IAM 리소스를 만들지 않는다. 이미 사용 중인 구성을 제거할 때는 워크플로를 중지하고 공급자를 공유하는 다른 역할이 있는지 먼저 확인한다.
+- 승인 규칙이 없는 plan 작업도 키를 쓴다. push로 시작하는 자동 plan도 마찬가지다.
+- 저장소 쓰기 권한자가 같은 저장소 브랜치의 PR에서 워크플로를 고쳐 키를 읽을 수 있다.
+
+개인 CSV나 개인 사용자 키는 Secrets에 복사하지 않는다. 이 배포 전용 IAM 사용자의 키만 쓴다. `role-session-name`이 없어졌으므로 CloudTrail에서 plan과 apply, 실행 단위가 모두 같은 IAM 사용자로 기록된다. 실행 구분은 GitHub Actions 실행 기록으로 한다.
+
+### 키의 권한 범위
+
+같은 IAM 사용자의 키가 bootstrap 몫과 env 몫을 함께 가진다. 정책 원본은 저장소 밖에서 관리하고 이 문서는 범위만 말한다.
+
+- bootstrap 몫: 상태 버킷의 설정과 정책, `bootstrap/` 아래 상태 객체, 잠금 테이블, `aiops-*` 역할 관리와 `aiops-*` 정책의 조건부 연결, OIDC 공급자. 세부는 [bootstrap 문서](bootstrap.md)의 권한 표.
+- env 몫: EC2, ELB, Auto Scaling, ECS, ECR, Route 53, 로그 등 관리 대상 리소스의 변경과 `aiops/terraform.tfstate`의 읽기·쓰기.
+
+따라서 승인 없는 plan 작업도 이 전체 권한을 쓴다. env 배포 키가 bootstrap 상태 객체도 읽고 쓸 수 있다. 정적 키를 쓰는 동안 plan 단계의 읽기 전용 분리는 없다.
+
+1. AIOps의 Settings → Environments에서 `aiops-plan`, `aiops-apply`를 만든다. **두 환경 모두** 배포 가능 브랜치를 `main`으로 제한하고 태그를 허용하지 않는다. apply에는 필수 승인자와 관리자 우회 금지를 설정한다. 자기 승인은 막지 않으므로 실행한 사람이 스스로 승인할 수 있고, 이 경우 승인이 다른 사람의 검토를 보장하지 않는다. main에도 PR 리뷰와 CI 성공을 요구한다. 이 보호가 없으면 환경 이름만으로 브랜치를 보장할 수 없으므로 키를 등록하지 않는다.
+2. AWS 관리자가 배포용 IAM 사용자와 정책을 검토해 준비한다. plan이 변경 권한을 함께 가지므로 정책은 관리할 리소스의 변경과 지정한 EC2 역할의 PassRole 등 필요한 권한으로 한정하고, 조직 관리 권한은 포함하지 않는다. 정책 연결은 `aiops-*` 이름의 정책이나 지정한 AWS 관리형 정책으로 조건을 건 경우만 허용한다. 이 정책은 계정별 검토가 필요하므로 자동 생성하지 않는다.
+3. 키를 위 환경 secret에 등록한다. 주기적으로 교체하며 키가 등록된 모든 곳(`aiops-bootstrap`, `aiops-plan`, `aiops-apply`, 저장소 수준에 뒀다면 그곳도)을 함께 바꾼다. 유출이 의심되면 IAM에서 즉시 키를 비활성화한다.
+
+bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-terraform-plan`, `aiops-terraform-apply`)은 선택 사항이며 현재 `deploy.yml`은 쓰지 않는다. 상태 버킷과 잠금 테이블이 이미 있으면 bootstrap 워크플로 없이도 env 배포가 가능하다. 기본값 `github_actions = null`은 IAM 리소스를 만들지 않는다. 이미 만든 OIDC 구성을 나중에 제거할 때는 워크플로를 중지하고 공급자를 공유하는 다른 역할이 있는지 먼저 확인한다.
 
 ## 변경 계획과 적용
 
-1. bootstrap 상태 저장소와 OIDC 역할을 먼저 준비한다. GitHub Actions 저장소 Variables에 `PROJECT_ACCOUNT`(12자리 문자열), `STATE_BUCKET`, `LOCK_TABLE`을 지정한다. Secret `TFVARS_JSON`에 검토한 환경 입력을 JSON 객체로 저장한다. 예제의 모든 환경 설정을 반영하고 `aws_account_id`, `region`은 반드시 명시한다. 운영 중인 설정을 일부 생략하면 기본값으로 되돌아갈 수 있다. 애플리케이션 비밀번호는 여기에 넣지 않는다.
-2. main에 병합한 뒤 **Actions → Reviewed infrastructure → Run workflow**에서 main을 선택한다. 기본값은 plan 전용이다. 상태 버킷, 테이블과 AWS 역할은 자동으로 생성되지 않는다.
+1. 상태 버킷과 잠금 테이블, 위 정적 키 secret을 먼저 준비한다. GitHub Actions 저장소 Variables에 `PROJECT_ACCOUNT`(12자리 문자열), `STATE_BUCKET`, `LOCK_TABLE`을 지정한다. Secret `TFVARS_JSON`에 검토한 환경 입력을 JSON 객체로 저장한다. 예제의 모든 환경 설정을 반영하고 `aws_account_id`, `region`은 반드시 명시한다. 운영 중인 설정을 일부 생략하면 기본값으로 되돌아갈 수 있다. 애플리케이션 비밀번호는 여기에 넣지 않는다.
+2. main에 병합한 뒤 **Actions → Reviewed infrastructure → Run workflow**에서 main을 선택한다. 기본값은 plan 전용이다. 상태 버킷, 테이블과 AWS 인증 정보는 자동으로 생성되지 않는다.
 3. 적용 시에는 같은 화면에서 apply를 선택한다. plan 단계가 생성한 요약과 해당 커밋의 코드, 변수 변경을 다른 팀원이 검토한다. 요약은 리소스 주소와 작업 목록만 표시한다. 생성·삭제 이유를 판단하기 어렵다면 승인하지 말고 신뢰할 수 있는 로컬 환경에서 동일한 구성으로 상세 계획을 확인한다.
-4. GitHub의 `aiops-apply` 환경 승인 후 적용 역할로 다시 계획한다. 시각 필드를 제외한 JSON 계획과 백엔드 설정의 SHA-256, main 커밋을 대조한다. 일치하는 경우에만 방금 만든 계획 파일을 적용한다. 차이가 있거나 승인 규칙이 누락되면 중단한다. 자동으로 재승인하지 않는다.
+4. GitHub의 `aiops-apply` 환경 승인 후 다시 계획한다. 시각 필드를 제외한 JSON 계획과 백엔드 설정의 SHA-256, main 커밋을 대조한다. 일치하는 경우에만 방금 만든 계획 파일을 적용한다. 차이가 있거나 승인 규칙이 누락되면 중단한다. 자동으로 재승인하지 않는다.
 5. 실행 중인 작업은 취소하지 않고 직렬 처리한다. 실패 시 원격 상태와 실제 변경 사항을 먼저 확인하고 새 계획을 만든다. 이전 상태 파일을 덮어쓰지 않는다.
 
 로컬에서 `python -B -m unittest discover -s scripts`로 AWS 연결 없이 배포 전 검사 로직을 실행한다.
@@ -64,7 +77,7 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 | `JWT_SECRET` | 백엔드가 요구하는 32바이트 이상의 임의 서명 키 |
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
 
-- 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 계획 역할에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 적용 역할은 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
+- 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 배포 키에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 또 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
 - 최초 기동은 사설 EC2 한 대에서 태스크 한 개를 실행한다. 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 승인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
 - 기동 실패 시 ECS 서비스 이벤트와 CloudWatch Logs의 `/ecs/<name>-was`를 확인한다. 로그 보관 기간은 7일이다. 실제 데이터와 토큰은 공유하지 않는다.
 

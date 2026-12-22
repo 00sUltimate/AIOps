@@ -37,7 +37,7 @@ jobs:
         with:
           terraform_version: 1.9.8
           terraform_wrapper: false
-      # 첫 실행에는 OIDC 역할이 아직 없어 environment 의 정적 키를 쓴다 (docs/bootstrap.md).
+      # environment 의 정적 키를 쓴다 (docs/bootstrap.md).
       - uses: aws-actions/configure-aws-credentials@56679e1868ea189f7c467cc2e6a5aa126e4a9ec4 # v6
         with:
           aws-region: ap-northeast-2

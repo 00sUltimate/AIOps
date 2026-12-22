@@ -1,6 +1,6 @@
 # Bootstrap 실행
 
-`bootstrap/`은 env 배포 전에 상태 버킷, DynamoDB 잠금 테이블, 선택적인 GitHub OIDC 역할을 만든다. 자기 상태는 직접 만든 버킷의 `bootstrap/terraform.tfstate`에 두고 같은 테이블로 잠근다. env 상태(`aiops/terraform.tfstate`)와 경로가 달라 env의 OIDC 역할은 bootstrap 상태 객체를 읽거나 쓰지 못한다. 잠금 테이블은 env와 함께 쓰므로 env 역할도 그 테이블의 잠금 항목은 읽고 쓸 수 있다.
+`bootstrap/`은 env 배포 전에 상태 버킷, DynamoDB 잠금 테이블, 선택적인 GitHub OIDC 역할을 만든다. 자기 상태는 직접 만든 버킷의 `bootstrap/terraform.tfstate`에 두고 같은 테이블로 잠근다. env 상태(`aiops/terraform.tfstate`)와 경로가 달라 OIDC 역할을 쓰는 경우 env 역할은 bootstrap 상태 객체를 읽거나 쓰지 못한다. 잠금 테이블은 env와 함께 쓰므로 env 역할도 그 테이블의 잠금 항목은 읽고 쓸 수 있다.
 
 GitHub Actions의 **Bootstrap state** 워크플로(`.github/workflows/bootstrap.yml`)를 main에서 수동으로 실행한다. 로직은 `scripts/bootstrap.py`에 있다. push, PR, 예약 실행은 없고, main이 아닌 ref나 다른 저장소에서는 작업이 실행되지 않는다. env 배포(`deploy.yml`)와 같은 동시 실행 그룹을 사용하므로 두 워크플로는 차례로 실행된다.
 
@@ -41,11 +41,11 @@ Variables 세 개는 env 배포(`docs/deployment.md`)도 그대로 읽는다. bo
 }
 ```
 
-`github_actions`는 [OIDC 역할과 환경별 승인 설정](deployment.md)의 보호 조건을 갖춘 뒤에 추가한다. 처음에는 생략해 상태 저장소만 만들 수 있다.
+`github_actions`는 선택 사항이며 현재 `deploy.yml`은 쓰지 않는다([AWS 인증과 승인](deployment.md)). 사용하려면 환경 보호 조건을 갖춘 뒤에 추가한다. 처음에는 생략해 상태 저장소만 만들 수 있다.
 
 ### 액세스 키 권한
 
-키는 프로젝트 계정의 전용 IAM 사용자로 발급하고 다음 범위로 제한한다. 리소스는 가능한 한 `STATE_BUCKET`, `LOCK_TABLE`, `aiops-terraform-*` 역할로 좁힌다.
+키는 프로젝트 계정의 전용 IAM 사용자로 발급한다. 아래는 bootstrap 몫의 범위이고, env 배포 몫을 합친 전체 범위는 [배포 문서](deployment.md)를 따른다. 리소스는 가능한 한 `STATE_BUCKET`, `LOCK_TABLE`, `aiops-terraform-*` 역할로 좁힌다.
 
 | 서비스 | 범위 |
 | --- | --- |
@@ -62,7 +62,7 @@ Variables 세 개는 env 배포(`docs/deployment.md`)도 그대로 읽는다. bo
 2. **Actions → Bootstrap state → Run workflow**에서 main을 선택하고 `apply`를 끈 채 실행한다. 로그의 `Bootstrap state: first`와 생성할 리소스 주소·작업 목록을 검토한다. 이 실행은 아무것도 만들지 않는다.
 3. 같은 화면에서 `apply`를 켜고 다시 실행한다. 다른 팀원이 environment 승인을 하면 시작된다. 로컬 상태로 리소스를 만든 뒤 상태를 버킷의 `bootstrap/terraform.tfstate`로 옮기고, 옮긴 상태로 다시 계획해 변경이 없는지 확인한다. 로그의 `State migrated to s3://...`를 확인한다.
 4. [인프라 배포 준비](deployment.md)에 따라 env 배포를 설정한다. `github_actions`를 나중에 추가했다면 `apply`를 끄고 계획을 확인한 뒤 켜고 적용한다.
-5. 아래 "정적 키 회수"를 진행한다.
+5. 아래 "정적 키 보관과 교체"에 따라 키를 보관한다. 키는 회수하지 않는다.
 
 이후 실행은 `Bootstrap state: remote`로 시작한다. S3 backend와 DynamoDB 잠금으로 초기화하고 계획을 만든 다음 `apply`가 켜진 경우 같은 계획 파일을 적용한다.
 
@@ -99,9 +99,9 @@ Variables 세 개는 env 배포(`docs/deployment.md`)도 그대로 읽는다. bo
 
 GitHub의 작업 시간 제한이나 runner 강제 종료처럼 프로세스가 바로 끝나는 경우에는 이 보존 단계가 실행되지 않는다. 이 경우 위 4와 같이 리소스를 확인한다.
 
-## 정적 키 회수
+## 정적 키 보관과 교체
 
-정적 키는 OIDC 역할이 없는 첫 실행을 위한 것이다. 첫 적용과 env 배포 설정을 마친 직후 IAM에서 액세스 키를 비활성화하고 삭제한다. `aiops-bootstrap`의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` secret도 지운다. 이후 bootstrap을 수정할 때만 새 키를 발급해 같은 secret에 넣고, 실행이 끝나면 다시 회수한다.
+bootstrap과 env 배포(`deploy.yml`)는 IAM 사용자 하나의 정적 키를 쓴다. 키를 둘 위치와 교체 절차는 [배포 문서](deployment.md)에서 정한다. OIDC 역할로 바꾸면 이 키를 비활성화하고 삭제한다.
 
 ## 로컬에서 확인할 때
 

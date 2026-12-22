@@ -29,7 +29,9 @@ class ReviewTests(unittest.TestCase):
     def test_approval_required(self):
         rule = dict(type="required_reviewers", reviewers=[{"id": 5}], prevent_self_review=True)
         deploy.require_approval({"protection_rules": [rule]})
-        for invalid in [[], [dict(rule, prevent_self_review=False)], [dict(rule, reviewers=[])]]:
+        # 자기 승인 허용은 사용자 결정이라 통과해야 한다.
+        deploy.require_approval({"protection_rules": [dict(rule, prevent_self_review=False)]})
+        for invalid in [[], [dict(rule, reviewers=[])]]:
             with self.assertRaises(SystemExit):
                 deploy.require_approval({"protection_rules": invalid})
 
