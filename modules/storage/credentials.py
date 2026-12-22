@@ -1,4 +1,4 @@
-"""Turn the WAS secret JSON on stdin into a docker --env-file for one storage container."""
+"""Turn the WAS secret JSON on stdin (plus the data secret file for postgres) into a docker --env-file for one storage container."""
 import json
 import secrets
 import sys
@@ -7,7 +7,16 @@ import sys
 RESERVED_USERS = {"postgres", "replicator", "pgmonitor", "pgstats"}
 
 
-def render(role, db_name, postgres_host, secret):
+def account_password(data_secret, key):
+    value = data_secret.get(key) if isinstance(data_secret, dict) else None
+    if not (isinstance(value, str) and value):
+        raise ValueError(f"{key} must be a non-empty string in the data secret")
+    if any(char in value for char in "\r\n\0"):
+        raise ValueError(f"{key} must not contain line breaks")
+    return value
+
+
+def render(role, db_name, postgres_host, secret, data_secret=None):
     if not isinstance(secret, dict):
         raise ValueError("The WAS secret must be a JSON object")
     user, password = secret.get("DB_USERNAME"), secret.get("DB_PASSWORD")
@@ -18,7 +27,7 @@ def render(role, db_name, postgres_host, secret):
     if user in RESERVED_USERS:
         raise ValueError("DB_USERNAME must not reuse a reserved database account name")
 
-    # 이미지가 생략을 거부하지만 앱이 쓰지 않는 계정이라 부팅마다 새로 만든다 (첫 초기화 때만 반영된다).
+    # 무작위 값은 이미지가 생략을 거부하지만 호스트 밖에서 쓰지 않는 계정이라 시작할 때마다 새로 만든다.
     if role == "postgres":
         env = {
             "PG_ROLE": "primary",
@@ -26,11 +35,11 @@ def render(role, db_name, postgres_host, secret):
             "POSTGRES_PASSWORD": secrets.token_hex(24),
             "POSTGRES_DB": db_name,
             "REPLICATION_USER": "replicator",
-            "REPLICATION_PASSWORD": secrets.token_hex(24),
+            "REPLICATION_PASSWORD": account_password(data_secret, "PG_REPLICATION_PASSWORD"),
             "APP_DB_USER": user,
             "APP_DB_PASSWORD": password,
             "MONITOR_DB_USER": "pgmonitor",
-            "MONITOR_DB_PASSWORD": secrets.token_hex(24),
+            "MONITOR_DB_PASSWORD": account_password(data_secret, "PG_MONITOR_PASSWORD"),
         }
     elif role == "pgbouncer":
         env = {
@@ -48,6 +57,10 @@ def render(role, db_name, postgres_host, secret):
 
 if __name__ == "__main__":
     try:
-        sys.stdout.write(render(*sys.argv[1:4], json.load(sys.stdin)))
+        was_secret, data_secret = json.load(sys.stdin), None
+        if len(sys.argv) > 4:
+            with open(sys.argv[4], encoding="utf-8") as data_file:
+                data_secret = json.load(data_file)
+        sys.stdout.write(render(*sys.argv[1:4], was_secret, data_secret))
     except ValueError as error:
         sys.exit(str(error))

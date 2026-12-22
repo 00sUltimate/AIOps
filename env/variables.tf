@@ -62,6 +62,13 @@ variable "storage_images" {
   default     = null
 }
 
+variable "storage_exporter_images" {
+  type        = map(string)
+  description = "Public image digests of the storage metric exporters keyed by node, postgres and pgbouncer. A missing or null digest skips that exporter."
+  default     = {}
+  nullable    = false
+}
+
 variable "storage_boot_generation" {
   type        = number
   description = "Raise to replace both storage hosts after a failed boot. The PostgreSQL data volume is kept."
@@ -87,7 +94,7 @@ variable "redis_image_digest" {
 
 variable "redis_secret_name" {
   type        = string
-  description = "Secrets Manager JSON secret whose REDIS_PASSWORD the Redis host requires at start"
+  description = "Data tier Secrets Manager JSON secret: REDIS_PASSWORD for the Redis host, PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD for the storage hosts"
   default     = "aiops/data"
   nullable    = false
 }

@@ -42,6 +42,9 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - 서울 리전 ECR의 `tripadvisor/postgres`, `tripadvisor/pgbouncer` 저장소에 DockerSource 이미지를 게시하고 그 다이제스트를 입력한다.
 - 배포 키: Storage EC2 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories`, `ecr:DescribeImages`(plan의 이미지 확인), 준비 게이트의 `ec2:GetConsoleOutput`. 역할 · 인라인 정책 · 인스턴스 프로필 관리는 기존 `aiops-*` 역할 권한 범위에 든다.
 - WAS 시크릿에 `DB_USERNAME`, `DB_PASSWORD`가 있어야 한다(아래 WAS 릴리스 표).
+- **적용 전에** Secrets Manager의 `aiops/data` JSON 시크릿(다른 이름은 `redis_secret_name`, Redis와 같은 시크릿)에 `PG_REPLICATION_PASSWORD`와 `PG_MONITOR_PASSWORD`를 비어 있지 않은 문자열로 넣는다(줄바꿈 금지). 없으면 DB 호스트가 `FAIL secret`으로 멈추고 뜨지 않는다. Redis를 켜지 않아도 필요하다. 배포 키에는 이 시크릿의 `secretsmanager:DescribeSecret`이 필요하다.
+- 이 두 키를 도입한 버전을 이미 운영 중인 Storage에 처음 적용하면 user data가 바뀌어 두 Storage EC2가 교체된다. 데이터 볼륨은 유지되고 기존 `replicator` · `pgmonitor` 계정의 비밀번호는 부팅 때 시크릿 값으로 바뀐다. 교체되는 동안 DB가 중단되므로 적용 시점을 정해 둔다.
+- 지표 수집기를 띄우려면 `TFVARS_JSON`의 `storage_exporter_images`에 `node`, `postgres`, `pgbouncer` 다이제스트를 넣는다(값은 `env/terraform.tfvars.example`). 나중에 넣거나 바꿔도 해당 호스트가 교체되므로 위 교체와 함께 적용한다.
 - 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `storage_boot_generation`을 1 올려 다시 적용한다. 두 Storage EC2가 교체되고 데이터 볼륨은 유지된다. 같은 값으로 다시 적용하면 남아 있는 `FAIL` 줄 때문에 또 실패한다.
 - Storage EC2는 Data 서브넷에서 NAT 인스턴스를 거쳐 80 · 443으로만 나간다. 컨테이너를 시작할 때마다 시크릿을 읽으므로 NAT가 멈추면 새 EC2의 부팅과 재부팅 · 컨테이너 재시작이 실패한다. 이미 실행 중인 컨테이너에는 영향이 없다.
 

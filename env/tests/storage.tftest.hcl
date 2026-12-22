@@ -31,6 +31,7 @@ run "storage_disabled_without_images" {
       length(aws_instance.postgres) == 0 && length(aws_instance.pgbouncer) == 0 &&
       length(aws_ebs_volume.postgres_data) == 0 &&
       length(aws_volume_attachment.postgres_data) == 0 &&
+      length(data.aws_secretsmanager_secret.data) == 0 &&
       length(aws_iam_role.storage) == 0 && length(terraform_data.ready) == 0 &&
       length(data.aws_ecr_image.storage) == 0 &&
       output.pgbouncer_endpoint == null && output.postgres_data_volume_id == null
@@ -44,6 +45,11 @@ run "private_data_hosts_from_images" {
 
   module {
     source = "../modules/storage"
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret.data[0]
+    values = { arn = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef" }
   }
 
   variables {
@@ -89,10 +95,14 @@ run "private_data_hosts_from_images" {
         "secretsmanager:GetSecretValue", "ecr:GetAuthorizationToken",
         "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
       ]) &&
-      jsondecode(aws_iam_role_policy.storage[0].policy).Statement[0].Resource == data.aws_secretsmanager_secret.was[0].arn &&
-      data.aws_secretsmanager_secret.was[0].name == "aiops/was"
+      jsondecode(aws_iam_role_policy.storage[0].policy).Statement[0].Resource == [
+        "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/was-abcdef",
+        "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef",
+      ] &&
+      data.aws_secretsmanager_secret.was[0].name == "aiops/was" &&
+      data.aws_secretsmanager_secret.data[0].name == "aiops/data"
     )
-    error_message = "The storage role must only read the WAS secret and pull the two images."
+    error_message = "The storage role must only read the WAS and data secrets and pull the two images."
   }
 
   assert {
@@ -126,4 +136,98 @@ run "reject_image_tags" {
   }
 
   expect_failures = [var.images]
+}
+
+# user data는 볼륨 ID와 사설 주소 때문에 plan에서 미정이라, 같은 템플릿을 고정 값으로 렌더해 단언한다.
+run "boot_script_accounts_and_exporters" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  variables {
+    exporter_images = {
+      node      = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      postgres  = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      pgbouncer = null
+    }
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.exporters["postgres"])) == toset(["node", "postgres"]) &&
+      toset(keys(local.exporters["pgbouncer"])) == toset(["node"]) &&
+      strcontains(local.exporters["postgres"]["node"], " prom/node-exporter@${var.exporter_images["node"]} ") &&
+      endswith(local.exporters["postgres"]["postgres"], " quay.io/prometheuscommunity/postgres-exporter@${var.exporter_images["postgres"]}")
+    )
+    error_message = "Each host must run the node exporter and its own database exporter by digest, and skip an exporter whose digest is null."
+  }
+
+  assert {
+    condition = alltrue([
+      for text in [
+        "secret:aiops/was-test", "secret:aiops/data-test",
+        "systemctl enable aiops-postgres-accounts.service",
+        "phase=accounts\nretry systemctl start aiops-postgres-accounts.service\nmark READY\n",
+        "systemctl enable --now aiops-node-exporter.service",
+        "systemctl enable --now aiops-postgres-exporter.service",
+        ] : strcontains(templatefile("../modules/storage/bootstrap.sh.tftpl", {
+          region          = "ap-northeast-2"
+          secret_arn      = "secret:aiops/was-test"
+          data_secret_arn = "secret:aiops/data-test"
+          db_name         = "tripadvisor"
+          registry        = "registry.example"
+          credentials     = ""
+          boot_generation = 0
+          role            = "postgres"
+          image           = "image"
+          volume_serial   = "vol0"
+          postgres_host   = ""
+          exporters       = local.exporters["postgres"]
+      }), text)
+    ])
+    error_message = "The PostgreSQL host must apply both account passwords before READY and enable its exporters."
+  }
+}
+
+run "exporters_disabled_by_default" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  assert {
+    condition     = length(local.exporters["postgres"]) == 0 && length(local.exporters["pgbouncer"]) == 0
+    error_message = "No exporter may be planned without a digest."
+  }
+}
+
+run "reject_exporter_image_tag" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  variables {
+    exporter_images = { node = "latest" }
+  }
+
+  expect_failures = [var.exporter_images]
+}
+
+run "reject_unknown_exporter" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  variables {
+    exporter_images = { redis = "sha256:1111111111111111111111111111111111111111111111111111111111111111" }
+  }
+
+  expect_failures = [var.exporter_images]
 }

@@ -57,6 +57,8 @@ module "storage" {
   images                        = var.storage_images
   region                        = var.region
   was_secret_name               = var.was_secret_name
+  data_secret_name              = var.redis_secret_name
+  exporter_images               = var.storage_exporter_images
   db_name                       = var.was_db_name
   boot_generation               = var.storage_boot_generation
   data_subnet_id                = module.network.storage_placement.data_subnet_id
