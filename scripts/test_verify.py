@@ -22,9 +22,10 @@ class VerifyTests(unittest.TestCase):
         verify({"cluster_name": None})
         aws.assert_not_called()
 
+    @patch("verify.time.sleep")
     @patch("verify.check_health")
     @patch("verify.subprocess.check_output", return_value=json.dumps(response("was:4")))
-    def test_rollback_is_not_success(self, aws, health):
+    def test_rollback_is_not_success(self, aws, health, sleep):
         config = {"cluster_name": "aiops", "service_name": "was", "task_definition_arn": "was:5",
                   "alb_dns_name": HOST, "health_path": "/healthz"}
         with self.assertRaisesRegex(SystemExit, "rollback"):
@@ -42,6 +43,23 @@ class VerifyTests(unittest.TestCase):
 
     CONFIG = {"cluster_name": "aiops", "service_name": "was", "task_definition_arn": "was:5",
               "alb_dns_name": HOST, "health_path": "/healthz"}
+
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_missing_service_is_not_retried(self, aws, sleep):
+        for data in [{"services": []}, {"services": [], "failures": [{}]}]:
+            aws.reset_mock()
+            aws.return_value = json.dumps(data)
+            with self.assertRaisesRegex(SystemExit, "ECS service not found."):
+                verify(self.CONFIG)
+            aws.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_zero_desired_is_not_stable(self):
+        empty = response("was:5")
+        empty["services"][0].update(desiredCount=0, runningCount=0, pendingCount=0)
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            check_service(empty, "was:5")
 
     @patch("verify.check_health")
     @patch("verify.time.sleep")
