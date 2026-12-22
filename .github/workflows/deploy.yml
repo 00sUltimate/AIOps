@@ -11,6 +11,11 @@ on:
         type: boolean
         default: false
         required: true
+      destroy:
+        description: Plan to destroy all managed infrastructure
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -55,6 +60,7 @@ jobs:
           TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
           GH_TOKEN: ${{ github.token }}
           REQUEST_APPLY: ${{ inputs.apply || github.event_name == 'push' }}
+          DESTROY: ${{ inputs.destroy }}
         run: python3 scripts/deploy.py plan
 
   apply:
@@ -82,4 +88,5 @@ jobs:
           TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
           GH_TOKEN: ${{ github.token }}
           REVIEWED_DIGEST: ${{ needs.plan.outputs.digest }}
+          DESTROY: ${{ inputs.destroy }}
         run: python3 scripts/deploy.py apply

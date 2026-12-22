@@ -19,6 +19,13 @@ def required(name):
     return value
 
 
+def destroy_mode():
+    value = os.environ.get("DESTROY", "")
+    if value not in ("true", "false", ""):
+        raise SystemExit("Set DESTROY to true or false.")
+    return value == "true"
+
+
 def stable_plan(plan):
     # 계획 시각은 승인 대기 중에 바뀐다.
     stable = {k: v for k, v in plan.items() if k != "timestamp"}
@@ -54,9 +61,9 @@ def terraform(*args, capture=False):
     return result.stdout
 
 
-def review(plan, digest):
+def review(plan, digest, destroy):
     with open(required("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as summary:
-        print(f"## Terraform {required('GITHUB_SHA')}\n\nPlan SHA-256 `{digest}`\n", file=summary)
+        print(f"## Terraform {'DESTROY ' if destroy else ''}{required('GITHUB_SHA')}\n\nPlan SHA-256 `{digest}`\n", file=summary)
         for change in plan.get("resource_changes", []):
             actions = change["change"]["actions"]
             if actions != ["no-op"]:
@@ -112,6 +119,9 @@ def check_release_scope(plan):
 def main(mode):
     if mode not in ("plan", "apply") or required("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("Only main can deploy.")
+    destroy = destroy_mode()
+    if destroy and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        raise SystemExit("Destroy needs a manual run.")
     if mode == "apply" or os.environ.get("REQUEST_APPLY") == "true":
         protection = subprocess.check_output(
             ["gh", "api", "repos/{owner}/{repo}/environments/aiops-apply"], text=True
@@ -138,7 +148,8 @@ def main(mode):
         terraform("init", "-input=false", "-lockfile=readonly",
                   *[f"-backend-config={v}" for v in backend])
         terraform("validate")
-        terraform("plan", "-input=false", "-lock-timeout=2m", "-no-color",
+        # apply 가 다시 만드는 계획도 삭제 계획이어야 검토한 지문과 맞는다.
+        terraform("plan", *(["-destroy"] if destroy else []), "-input=false", "-lock-timeout=2m", "-no-color",
                   f"-var-file={variables}", f"-out={saved}", capture=True)
         plan = json.loads(terraform("show", "-json", str(saved), capture=True))
         if os.environ.get("GITHUB_EVENT_NAME") == "push":
@@ -147,14 +158,15 @@ def main(mode):
         # plan · apply 작업 로그를 비교해 어느 구획이 달라졌는지 본다. 값 원문은 남기지 않는다.
         print("Plan sections: " + ", ".join(f"{k}={v}" for k, v in sections(plan, raw_config).items()), flush=True)
         if mode == "plan":
-            review(plan, digest)
+            review(plan, digest, destroy)
             return
         head = subprocess.check_output(
             ["gh", "api", "repos/{owner}/{repo}/commits/main", "--jq", ".sha"], text=True
         ).strip()
         require_match(required("REVIEWED_DIGEST"), digest, head, required("GITHUB_SHA"))
         terraform("apply", "-input=false", "-lock-timeout=2m", str(saved))
-        verify(json.loads(terraform("output", "-json", "compute", capture=True)))
+        if not destroy:  # 삭제 뒤에는 확인할 출력이 없다.
+            verify(json.loads(terraform("output", "-json", "compute", capture=True)))
 
 
 if __name__ == "__main__":
