@@ -1,5 +1,6 @@
 """Plan on main. Apply a fresh, matching plan only after the environment gate."""
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -18,10 +19,24 @@ def required(name):
     return value
 
 
-def fingerprint(plan, backend):
-    # The time of planning changes while a review is pending.
+def stable_plan(plan):
+    # 계획 시각은 승인 대기 중에 바뀐다.
     stable = {k: v for k, v in plan.items() if k != "timestamp"}
-    return hashlib.sha256(json.dumps([backend, stable], sort_keys=True).encode()).hexdigest()
+    attributes = stable.get("relevant_attributes")
+    if isinstance(attributes, list):
+        # 순서에 의미가 없는 목록이라 실행마다 순서가 달라져도 같은 계획으로 본다 (#49).
+        stable["relevant_attributes"] = sorted(attributes, key=lambda a: json.dumps(a, sort_keys=True))
+    return stable
+
+
+def fingerprint(plan, backend):
+    return hashlib.sha256(json.dumps([backend, stable_plan(plan)], sort_keys=True).encode()).hexdigest()
+
+
+def sections(plan, key):
+    # public 로그에 남으므로 비밀 입력을 키로 걸어 오프라인 대입 확인을 막는다.
+    return {name: hmac.new(key.encode(), json.dumps(value, sort_keys=True).encode(), hashlib.sha256).hexdigest()[:12]
+            for name, value in sorted(stable_plan(plan).items())}
 
 
 def require_match(reviewed, current, head, commit):
@@ -106,7 +121,8 @@ def main(mode):
     if not re.fullmatch(r"[0-9]{12}", account):
         raise SystemExit("Invalid project account")
     region = "ap-northeast-2"
-    config = json.loads(required("TFVARS_JSON"))
+    raw_config = required("TFVARS_JSON")
+    config = json.loads(raw_config)
     if config.get("aws_account_id") != account or config.get("region") != region:
         raise SystemExit("Check the project account and Seoul region in TFVARS_JSON.")
     release = json.loads(Path("env/was-release.auto.tfvars.json").read_text())["was_release"]
@@ -128,6 +144,8 @@ def main(mode):
         if os.environ.get("GITHUB_EVENT_NAME") == "push":
             check_release_scope(plan)
         digest = fingerprint(plan, backend)
+        # plan · apply 작업 로그를 비교해 어느 구획이 달라졌는지 본다. 값 원문은 남기지 않는다.
+        print("Plan sections: " + ", ".join(f"{k}={v}" for k, v in sections(plan, raw_config).items()), flush=True)
         if mode == "plan":
             review(plan, digest)
             return
