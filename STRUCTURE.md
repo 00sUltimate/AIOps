@@ -24,7 +24,7 @@ AIOps/
 ├── docs/
 │   ├── bootstrap.md               # bootstrap 워크플로 설정·실행·복구 절차
 │   ├── deployment.md              # AWS 인증, 배포 승인, 복구 운영 절차
-│   └── was-monitoring.md          # WAS 모니터링 및 SSM 접속 절차
+│   └── was-monitoring.md          # 모니터링 호스트 켜기 및 SSM 접속 절차
 ├── env/                          # 실제 인프라 배포의 루트 모듈
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
 │   ├── was-release.auto.tfvars.json # 검토한 WAS 태그와 다이제스트
@@ -38,7 +38,7 @@ AIOps/
 │   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
-│   │   ├── observability.tftest.hcl # 사설 모니터링 배치와 검사 대상 테스트
+│   │   ├── observability.tftest.hcl # 모니터링 호스트의 이미지·권한·게시 주소 테스트
 │   │   ├── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
 │   │   └── web.tftest.hcl          # 웹 CloudFront 켜짐 조건·/api/* 전달 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
@@ -68,9 +68,8 @@ AIOps/
 │   │   ├── subnets.tf
 │   │   ├── variables.tf
 │   │   └── versions.tf
-│   ├── observability/             # WAS 헬스 체크와 Grafana 대시보드
+│   ├── observability/             # Prometheus·Alertmanager·Grafana 호스트
 │   │   ├── bootstrap.sh.tftpl
-│   │   ├── config/
 │   │   ├── iam.tf
 │   │   ├── main.tf
 │   │   ├── outputs.tf

@@ -86,8 +86,18 @@ web_bucket_name = null
 # web_zone_name          = "jihodoo.shop"
 # web_api_origin_domain  = "api.jihodoo.shop"
 
-# Compute의 WAS가 준비된 뒤 모니터링을 켠다.
-observability_enabled = false
+# ECR의 tripadvisor/prometheus · alertmanager · grafana에 게시된 이미지 다이제스트. null이면 모니터링 EC2 · 보안 그룹을 만들지 않는다. docs/was-monitoring.md 참고.
+# observability_images = {
+#   prometheus   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+#   alertmanager = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+#   grafana      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+# }
+observability_images = null
+# 웹훅 주소와 토큰이 든 시크릿의 이름 · 키. 둘 다 있어야 Alertmanager를 띄운다.
+# alertmanager_webhook_url    = "http://10.42.0.10:8000/internal/v1/alerts"
+# alertmanager_webhook_secret = { name = "aiops/example", key = "WEBHOOK_TOKEN" }
+alertmanager_webhook_url    = null
+alertmanager_webhook_secret = null
 
 tags = {
   Project   = "aiops"

@@ -48,6 +48,13 @@ variable "mongodb_enabled" {
   nullable    = false
 }
 
+variable "monitoring_enabled" {
+  type        = bool
+  description = "Create the monitoring host security group and its web egress. No connection from or to it is allowed yet."
+  default     = false
+  nullable    = false
+}
+
 variable "nginx_exclusive" {
   type        = bool
   description = "Remove the direct app rules to PgBouncer, PostgreSQL and Redis so that only the Nginx path remains"

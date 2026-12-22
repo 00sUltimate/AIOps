@@ -21,7 +21,6 @@ variables {
   app_image_tag                 = null
   app_port                      = 8080
   app_health_path               = "/healthz"
-  observability_enabled         = false
   was_https_enabled             = false
   was_release = {
     tag    = "0123456789abcdef0123456789abcdef01234567"

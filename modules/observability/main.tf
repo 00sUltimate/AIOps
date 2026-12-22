@@ -1,54 +1,107 @@
 locals {
-  probe_url = var.alb_dns_name == null ? null : "http://${var.alb_dns_name}${var.app_health_path}"
-  web_ports = var.enabled ? toset(["80", "443"]) : toset([])
-  bootstrap = var.enabled && local.probe_url != null ? replace(templatefile("${path.module}/bootstrap.sh.tftpl", {
-    prometheus_config = templatefile("${path.module}/config/prometheus.yml.tftpl", { probe_url = local.probe_url })
-    blackbox_config   = file("${path.module}/config/blackbox.yml")
-    datasource_config = file("${path.module}/config/grafana-datasource.yml")
-    dashboards_config = file("${path.module}/config/grafana-dashboards.yml")
-    was_dashboard     = file("${path.module}/config/was-health.json")
-  }), "\r\n", "\n") : null
+  enabled              = var.images != null
+  alertmanager_enabled = local.enabled && var.alertmanager_webhook_url != null && var.alertmanager_webhook_secret != null
+
+  # 메모리 상한의 합 (1408 MiB) 은 t3.small 의 2 GiB 에서 OS 와 Docker 몫을 남긴다. tmpfs 는 이미지가 읽기 전용 루트에서 쓰는 경로다.
+  container_options = merge(
+    {
+      prometheus = join(" ", [
+        "--publish 9090:9090 --memory 640m",
+        "--tmpfs /run/prometheus:uid=65534,gid=65534,mode=0700",
+        "--mount type=bind,src=/srv/monitoring/prometheus,dst=/prometheus",
+        # 파일 단위 마운트는 rename 으로 교체한 대상 파일을 따라가지 못한다.
+        "--mount type=bind,src=/etc/monitoring/targets,dst=/etc/prometheus/targets,readonly",
+      ])
+      grafana = join(" ", [
+        "--publish 127.0.0.1:3000:3000 --memory 640m",
+        "--tmpfs /tmp",
+        "--mount type=bind,src=/srv/monitoring/grafana,dst=/var/lib/grafana",
+        "--mount type=bind,src=/opt/aiops-monitoring/grafana-admin-password,dst=/run/secrets/grafana-admin-password,readonly",
+        "--env GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password",
+        "--env GF_ANALYTICS_REPORTING_ENABLED=false",
+      ])
+    },
+    local.alertmanager_enabled ? {
+      alertmanager = join(" ", [
+        "--publish 127.0.0.1:9093:9093 --memory 128m",
+        "--tmpfs /run/alertmanager:uid=65534,gid=65534,mode=0700",
+        "--mount type=bind,src=/srv/monitoring/alertmanager,dst=/alertmanager",
+        "--env-file /run/aiops-monitoring/alertmanager.env",
+      ])
+    } : {}
+  )
 }
 
 data "aws_ssm_parameter" "al2023" {
-  count = var.enabled ? 1 : 0
+  count = local.enabled ? 1 : 0
 
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
-resource "aws_security_group" "monitoring" {
-  count = var.enabled ? 1 : 0
+data "aws_ecr_repository" "this" {
+  for_each = local.enabled ? var.images : {}
 
-  name_prefix = "${var.name}-monitoring-"
-  description = "Monitoring host accessed through Session Manager"
-  vpc_id      = var.vpc_id
-  tags        = merge(var.tags, { Name = "${var.name}-monitoring" })
+  name = "tripadvisor/${each.key}"
 }
 
-resource "aws_vpc_security_group_egress_rule" "monitoring_web" {
-  for_each = local.web_ports
+# 게시되지 않은 다이제스트는 plan에서 실패시킨다.
+data "aws_ecr_image" "this" {
+  for_each = local.enabled ? var.images : {}
 
-  security_group_id = aws_security_group.monitoring[0].id
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = tonumber(each.key)
-  to_port           = tonumber(each.key)
+  repository_name = data.aws_ecr_repository.this[each.key].name
+  image_digest    = each.value
+}
+
+data "aws_secretsmanager_secret" "webhook" {
+  count = local.alertmanager_enabled ? 1 : 0
+
+  name = var.alertmanager_webhook_secret.name
+}
+
+# 인스턴스와 따로 둬서 호스트가 교체돼도 사설 IP가 남는다.
+resource "aws_network_interface" "monitoring" {
+  count = local.enabled ? 1 : 0
+
+  subnet_id       = var.app_subnet_id
+  security_groups = [var.security_group_id]
+
+  tags = merge(var.tags, { Name = "${var.name}-monitoring" })
 }
 
 resource "aws_instance" "monitoring" {
-  count = var.enabled ? 1 : 0
+  count = local.enabled ? 1 : 0
 
-  ami                         = data.aws_ssm_parameter.al2023[0].value
-  instance_type               = "t3.small"
-  subnet_id                   = var.app_subnet_id
-  associate_public_ip_address = false
-  vpc_security_group_ids      = [aws_security_group.monitoring[0].id]
-  iam_instance_profile        = aws_iam_instance_profile.monitoring[0].name
-  user_data                   = local.bootstrap
+  ami                  = data.aws_ssm_parameter.al2023[0].value
+  instance_type        = "t3.small"
+  iam_instance_profile = aws_iam_instance_profile.monitoring[0].name
+  user_data = replace(templatefile("${path.module}/bootstrap.sh.tftpl", {
+    region   = var.region
+    registry = split("/", data.aws_ecr_repository.this["prometheus"].repository_url)[0]
+    containers = {
+      for name, options in local.container_options : name => {
+        options = options
+        image   = "${data.aws_ecr_repository.this[name].repository_url}@${data.aws_ecr_image.this[name].image_digest}"
+      }
+    }
+    webhook_secret_arn = one(data.aws_secretsmanager_secret.webhook[*].arn)
+    env_file           = file("${path.module}/../container_host/env_file.py")
+    alertmanager_config = jsonencode({
+      environment = { AIOPS_WEBHOOK_URL = var.alertmanager_webhook_url }
+      secret_env  = { AIOPS_WEBHOOK_TOKEN = try(var.alertmanager_webhook_secret.key, null) }
+    })
+  }), "\r\n", "\n")
   user_data_replace_on_change = true
 
+  network_interface {
+    device_index          = 0
+    network_interface_id  = aws_network_interface.monitoring[0].id
+    delete_on_termination = false
+  }
+
+  # AL2023 AMI의 기본값 2는 브리지 네트워크의 컨테이너가 인스턴스 역할을 쓰게 한다.
   metadata_options {
-    http_tokens = "required"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
   }
 
   root_block_device {
@@ -59,18 +112,10 @@ resource "aws_instance" "monitoring" {
 
   tags = merge(var.tags, { Name = "${var.name}-monitoring" })
 
-  depends_on = [aws_iam_role_policy_attachment.monitoring_ssm, aws_vpc_security_group_egress_rule.monitoring_web]
+  depends_on = [aws_iam_role_policy_attachment.monitoring_ssm, aws_iam_role_policy.monitoring]
 
   lifecycle {
-    precondition {
-      condition     = local.probe_url != null
-      error_message = "Enable the WAS Compute runtime with app_image_tag before enabling observability."
-    }
-
-    precondition {
-      # 16 KiB of raw data uses up to 21846 unpadded Base64 characters.
-      condition     = local.bootstrap == null ? true : length(replace(base64encode(local.bootstrap), "=", "")) <= 21846
-      error_message = "The monitoring bootstrap exceeds the EC2 user data limit of 16 KiB."
-    }
+    # AMI 갱신마다 호스트가 교체돼 지표 데이터를 잃지 않게 한다.
+    ignore_changes = [ami]
   }
 }

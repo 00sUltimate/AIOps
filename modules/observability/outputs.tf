@@ -1,6 +1,6 @@
 output "monitoring_sg_id" {
-  description = "Monitoring security group for private scrape targets"
-  value       = one(aws_security_group.monitoring[*].id)
+  description = "Monitoring security group for private scrape targets, null while disabled"
+  value       = local.enabled ? var.security_group_id : null
 }
 
 output "instance_id" {
@@ -8,7 +8,12 @@ output "instance_id" {
   value       = one(aws_instance.monitoring[*].id)
 }
 
-output "probe_url" {
-  description = "WAS health endpoint checked by the monitoring stack"
-  value       = var.enabled ? local.probe_url : null
+output "private_ip" {
+  description = "Private IPv4 address of the monitoring host. It survives host replacement."
+  value       = one(aws_network_interface.monitoring[*].private_ip)
+}
+
+output "alertmanager_enabled" {
+  description = "Whether the host runs Alertmanager, which needs both webhook inputs"
+  value       = local.alertmanager_enabled
 }

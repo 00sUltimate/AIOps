@@ -62,7 +62,7 @@ resource "aws_lb_listener" "http" {
   }
 }
 
-# Keep the existing ALB and Prometheus probes working through the HTTPS cutover.
+# Keep the plain HTTP health check on the ALB address working through the HTTPS cutover.
 resource "aws_lb_listener_rule" "health" {
   count = local.reviewed_was ? 1 : 0
 

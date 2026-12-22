@@ -76,6 +76,14 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - mongod는 떴는데 PRIMARY가 되지 않으면 `FAIL`이 아니라 준비 게이트의 15분 시간 초과로 끝난다. 준비 확인 한 번이 mongod 대기 약 120초와 PRIMARY 대기 약 60초까지 쓸 수 있고, 실패하면 다시 시도하기 때문이다. 복구 방법은 위와 같다.
 - 부팅 로그에 `Authentication failed`가 남고 `FAIL ready`로 끝나면 시크릿의 관리자 비밀번호가 DB와 다른지 먼저 확인한다. **데이터가 없는 첫 부팅**이었다면 관리자 계정이 만들어지기 전에 초기화가 끊긴 볼륨일 수 있다. 증상은 같지만 `mongodb_boot_generation`을 올려도 낫지 않는다. 이때는 `mongodb_image_digest`를 null로 적용했다가 다시 켜서 빈 볼륨으로 시작한다(스냅샷이 하나 남는다). 데이터가 있는 볼륨에는 쓰지 않는다.
 
+### 모니터링 선행 조건
+
+`observability_images`를 지정하기 전에 아래를 준비한다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다. 켜는 절차는 [모니터링 호스트](was-monitoring.md)에 있다.
+
+- 서울 리전 ECR의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 저장소에 DockerSource 이미지를 게시한다. Alertmanager를 띄우지 않아도 plan이 세 이미지를 모두 조회한다.
+- 배포 키: 세 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, 모니터링 EC2 역할(`aiops-monitoring-ssm`)의 `iam:PassRole`(`ec2.amazonaws.com` 한정)과 인라인 정책 관리(`iam:PutRolePolicy` · `iam:GetRolePolicy` · `iam:DeleteRolePolicy`), 네트워크 인터페이스의 생성 · 변경 · 삭제(MongoDB의 고정 주소와 같은 권한).
+- Alertmanager를 띄우려면 웹훅 토큰이 든 JSON 시크릿과 배포 키의 그 시크릿 `secretsmanager:DescribeSecret`이 필요하다. 키의 값은 비어 있지 않은 문자열이고 공백 · 줄바꿈이 없어야 한다.
+
 ### Nginx 전환
 
 `nginx_image_digest`를 지정하면 WAS의 DB · Redis 경로가 Nginx 한 대로 바뀐다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.
@@ -218,6 +226,6 @@ Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 P
 
 - **ECS 배포 도중 실패** 시 기존 배포 회로 차단기가 직전 완료 버전으로 복구를 시도한다. 최초 배포에는 돌아갈 완료 버전이 없을 수 있다. ECS 서비스 이벤트, 중지된 태스크 사유와 대상 그룹 상태를 확인한다. 이전 버전이 정상 응답해도 목표 리비전과 다르면 검사를 실패시킨다.
 - **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, 모니터링을 확인한다.
-- **이전 버전 복원** 시 일단 `WAS_CD_ENABLED`를 끈다. 정상 작동했던 태그와 다이제스트가 ECR에 남아 있는지 확인하고 그 두 값을 복원하는 PR을 만든다. 첫 릴리스를 단순 취소해 null로 만들면 런타임을 제거하는 계획이 될 수 있다. 병합 후 수동 실행에서 계획을 확인하고 팀원의 승인을 받는다. 복구된 버전의 상태와 Grafana의 응답 기록을 확인한 뒤 자동 실행을 재개한다.
+- **이전 버전 복원** 시 일단 `WAS_CD_ENABLED`를 끈다. 정상 작동했던 태그와 다이제스트가 ECR에 남아 있는지 확인하고 그 두 값을 복원하는 PR을 만든다. 첫 릴리스를 단순 취소해 null로 만들면 런타임을 제거하는 계획이 될 수 있다. 병합 후 수동 실행에서 계획을 확인하고 팀원의 승인을 받는다. 복구된 버전의 상태를 확인한 뒤 자동 실행을 재개한다.
 
 배포 시나리오를 실제 AWS에서 검증할 때는 테스트용 환경에서 정상 릴리스, 의도한 상태 검사 실패, 이전 버전 복구, Git과 실제 배포 버전 일치 순서로 결과를 남긴다.

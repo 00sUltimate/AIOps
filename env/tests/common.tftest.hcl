@@ -218,3 +218,24 @@ run "common_security_with_mongodb" {
     error_message = "MongoDB must accept no connection yet and reach only the web on TCP 80 and 443."
   }
 }
+
+run "common_security_with_monitoring" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name               = "aiops"
+    vpc_id             = "vpc-0123456789abcdef0"
+    monitoring_enabled = true
+  }
+
+  assert {
+    condition = (
+      toset(keys(output.security_group_ids)) == toset(["alb", "app", "pgbouncer", "postgres", "monitoring"]) &&
+      toset(output.internal_connections) == toset(["alb_to_app", "app_to_pgbouncer", "app_to_postgres", "pgbouncer_to_postgres"]) &&
+      toset([for name, rule in aws_vpc_security_group_egress_rule.data_web : name if rule.security_group_id == output.security_group_ids.monitoring]) == toset(["monitoring-80", "monitoring-443"])
+    )
+    error_message = "The monitoring host must accept no connection yet and reach only the web on TCP 80 and 443."
+  }
+}

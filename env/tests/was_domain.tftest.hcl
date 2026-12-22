@@ -24,7 +24,6 @@ variables {
   app_image_tag                 = null
   app_port                      = 8080
   app_health_path               = "/healthz"
-  observability_enabled         = false
   was_release = {
     tag    = "0123456789abcdef0123456789abcdef01234567"
     digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

@@ -194,24 +194,41 @@ module "mongodb" {
 module "observability" {
   source = "../modules/observability"
 
-  name            = var.name
-  tags            = var.tags
-  enabled         = var.observability_enabled
-  vpc_id          = module.network.vpc_id
-  app_subnet_id   = module.network.app_placement.primary_subnet_id
-  alb_dns_name    = module.compute.alb_dns_name
-  app_health_path = var.app_health_path
+  name                        = var.name
+  tags                        = var.tags
+  region                      = var.region
+  images                      = var.observability_images
+  app_subnet_id               = module.network.app_placement.primary_subnet_id
+  security_group_id           = lookup(module.common.security_group_ids, "monitoring", null)
+  alertmanager_webhook_url    = var.alertmanager_webhook_url
+  alertmanager_webhook_secret = var.alertmanager_webhook_secret
+}
+
+moved {
+  from = module.observability.aws_security_group.monitoring[0]
+  to   = module.common.aws_security_group.this["monitoring"]
+}
+
+moved {
+  from = module.observability.aws_vpc_security_group_egress_rule.monitoring_web["80"]
+  to   = module.common.aws_vpc_security_group_egress_rule.data_web["monitoring-80"]
+}
+
+moved {
+  from = module.observability.aws_vpc_security_group_egress_rule.monitoring_web["443"]
+  to   = module.common.aws_vpc_security_group_egress_rule.data_web["monitoring-443"]
 }
 
 module "common" {
   source = "../modules/common"
 
-  name            = var.name
-  tags            = var.tags
-  vpc_id          = module.network.vpc_id
-  app_port        = var.app_port
-  redis_enabled   = var.redis_image_digest != null
-  nginx_enabled   = var.nginx_image_digest != null
-  mongodb_enabled = var.mongodb_image_digest != null
-  nginx_exclusive = var.nginx_exclusive
+  name               = var.name
+  tags               = var.tags
+  vpc_id             = module.network.vpc_id
+  app_port           = var.app_port
+  redis_enabled      = var.redis_image_digest != null
+  nginx_enabled      = var.nginx_image_digest != null
+  mongodb_enabled    = var.mongodb_image_digest != null
+  monitoring_enabled = var.observability_images != null
+  nginx_exclusive    = var.nginx_exclusive
 }

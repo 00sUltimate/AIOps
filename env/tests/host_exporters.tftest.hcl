@@ -14,7 +14,6 @@ variables {
   app_image_tag                 = null
   was_release                   = null
   existing_ecr_repository_name  = null
-  observability_enabled         = false
   storage_images = {
     postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
