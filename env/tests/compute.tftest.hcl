@@ -233,6 +233,93 @@ run "deploy_existing_was" {
   }
 }
 
+run "db_url_from_terraform_pgbouncer" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
+    expected_image_digest        = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    app_health_path              = "/healthz"
+    app_port                     = 8080
+    was_db_url                   = "jdbc:postgresql://10.42.3.10:6432/tripadvisor"
+  }
+
+  assert {
+    condition = (
+      [for e in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment : "${e.name}=${e.value}"] ==
+      ["SERVER_PORT=8080", "DB_URL=jdbc:postgresql://10.42.3.10:6432/tripadvisor"]
+    )
+    error_message = "A Terraform-managed PgBouncer address must reach the container as a plain DB_URL."
+  }
+
+  assert {
+    condition = (
+      toset([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets : s.name]) ==
+      toset(["DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"]) &&
+      alltrue([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets :
+        s.valueFrom == "${data.aws_secretsmanager_secret.was[0].arn}:${s.name}::"
+      ])
+    )
+    error_message = "DB_URL must leave the secret list while the other four keys still come from the WAS secret."
+  }
+}
+
+run "temporary_was_ignores_db_url" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "temporary-was-v1"
+    was_db_url                   = "jdbc:postgresql://10.42.3.10:6432/tripadvisor"
+  }
+
+  assert {
+    condition = (
+      [for e in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment : "${e.name}=${e.value}"] == ["PORT=8081"] &&
+      try(one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets, null) == null
+    )
+    error_message = "An unreviewed WAS image must not receive DB settings."
+  }
+}
+
+run "reject_db_url_without_host" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_db_url = "jdbc:postgresql://:6432/tripadvisor"
+  }
+  expect_failures = [var.was_db_url]
+}
+
+run "reject_db_url_with_credentials" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_db_url = "jdbc:postgresql://u:p@10.42.3.10:6432/tripadvisor"
+  }
+  expect_failures = [var.was_db_url]
+}
+
+run "reject_db_url_with_parameters" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_db_url = "jdbc:postgresql://10.42.3.10:6432/tripadvisor?sslmode=require"
+  }
+  expect_failures = [var.was_db_url]
+}
+
 run "cutover_after_certificate_issued" {
   module {
     source = "../modules/compute"

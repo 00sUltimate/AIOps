@@ -24,6 +24,7 @@ module "compute" {
   app_image_tag                = var.was_release == null ? var.app_image_tag : var.was_release.tag
   expected_image_digest        = try(var.was_release.digest, null)
   was_secret_name              = var.was_secret_name
+  was_db_url                   = module.storage.pgbouncer_endpoint == null ? null : "jdbc:postgresql://${module.storage.pgbouncer_endpoint.host}:${module.storage.pgbouncer_endpoint.port}/${var.was_db_name}"
   was_https_enabled            = coalesce(var.was_https_enabled, var.was_release != null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
   app_health_path              = var.app_health_path

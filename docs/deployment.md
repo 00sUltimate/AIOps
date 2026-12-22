@@ -72,7 +72,7 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 
 | 키 | 준비 조건 |
 | --- | --- |
-| `DB_URL` | 태스크에서 접근 가능한 PostgreSQL JDBC 주소. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
+| `DB_URL` | `storage_ami_ids`를 지정해 Terraform이 PgBouncer를 만드는 구성에서는 시크릿에 넣지 않는다. 시크릿에 남아 있는 `DB_URL` 키는 무시된다. Terraform이 `jdbc:postgresql://<PgBouncer 사설 IP>:6432/<was_db_name>`을 태스크 환경 변수로 넣는다 (`was_db_name` 기본값 `tripadvisor`). 그렇지 않으면 태스크에서 접근 가능한 PostgreSQL JDBC 주소를 넣는다. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
 | `DB_USERNAME`, `DB_PASSWORD` | 대상 DB의 접속 계정. 첫 기동 전 Flyway 마이그레이션 권한과 백업을 점검한다. |
 | `JWT_SECRET` | 백엔드가 요구하는 32바이트 이상의 임의 서명 키 |
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |

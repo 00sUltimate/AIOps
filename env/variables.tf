@@ -101,6 +101,18 @@ variable "was_secret_name" {
   nullable    = false
 }
 
+variable "was_db_name" {
+  description = "PostgreSQL database in the WAS DB_URL built from the Terraform-managed PgBouncer endpoint"
+  type        = string
+  default     = "tripadvisor"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[A-Za-z_][A-Za-z0-9_]{0,62}$", var.was_db_name))
+    error_message = "was_db_name must be a PostgreSQL identifier of letters, digits and underscores."
+  }
+}
+
 variable "was_https_enabled" {
   description = "Publish jihodoo.shop through the ALB for reviewed WAS releases by default. Set false for HTTP health checks only."
   type        = bool

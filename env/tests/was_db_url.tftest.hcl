@@ -1,0 +1,53 @@
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { name = "ap-northeast-2" }
+  }
+  mock_data "aws_ecr_image" {
+    defaults = { image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "us_east_1"
+}
+
+variables {
+  aws_account_id                = "123456789012"
+  network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
+  existing_ecr_repository_name  = "tripadvisor/was-api"
+  app_image_tag                 = null
+  app_port                      = 8080
+  app_health_path               = "/healthz"
+  observability_enabled         = false
+  was_https_enabled             = false
+  was_release = {
+    tag    = "0123456789abcdef0123456789abcdef01234567"
+    digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+
+# PgBouncer 주소는 plan 시점에 미정이라 컨테이너 값은 modules/compute 테스트가 확인한다.
+run "plan_release_with_managed_pgbouncer" {
+  command = plan
+  variables {
+    storage_ami_ids = {
+      postgres  = "ami-00000000000000001"
+      pgbouncer = "ami-00000000000000002"
+    }
+  }
+  assert {
+    condition     = output.storage.pgbouncer_endpoint.port == 6432
+    error_message = "A reviewed release must plan together with the PgBouncer that supplies its DB_URL."
+  }
+}
+
+run "reject_invalid_db_name" {
+  command = plan
+  variables {
+    was_db_name = "trip-advisor"
+  }
+  expect_failures = [var.was_db_name]
+}

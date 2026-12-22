@@ -100,7 +100,7 @@ EC2 NAT는 두 app private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요�
 
 `env/was-release.auto.tfvars.json`에 실제 WAS 커밋 태그와 이미지 다이제스트가 지정되어 있다. Terraform은 이 파일을 자동으로 읽으므로 `app_image_tag = null`이어도 ECS 배포를 계획한다. 서울 리전의 기존 `tripadvisor/was-api` 저장소에서 다이제스트가 일치하는지 확인한다. 전체 계획과 [첫 배포 및 HTTPS 전환 절차](docs/deployment.md#was-릴리스)를 먼저 확인한다.
 
-1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키 5개만 읽는다.
+1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키만 읽는다. 기본은 5개이고, `storage_ami_ids`를 지정하면 `DB_URL`은 PgBouncer 사설 주소로 자동 설정되어 시크릿에서는 나머지 4개만 읽는다.
 2. 검토된 WAS 릴리스는 기본적으로 Route 53의 `jihodoo.shop` A 별칭을 ALB에 연결하고 HTTPS 443 리스너를 만든다. 배포 계정에 서울 ACM 발급 인증서와 퍼블릭 호스팅 영역이 있는지 확인하고 수동 계획을 검토한다. HTTP는 `GET /healthz`를 유지하고 그 외 요청을 HTTPS로 보낸다.
 3. 인증서가 검증 중이면 `was_https_enabled = false`를 명시해 ALB의 HTTP 상태 점검만 허용한다. 발급 후 이 설정을 제거하거나 `true`로 변경한다. `was_release = null`인 실습 환경에서는 기본적으로 DNS를 생성하지 않는다.
 
@@ -149,7 +149,7 @@ postgres_data_volume_size_gib = 20
 
 PostgreSQL용 암호화 EBS는 데이터 EC2와 별개로 관리한다. 같은 AZ에 데이터 볼륨을 만들고 PostgreSQL EC2에만 연결한다. Terraform은 볼륨 삭제나 교체를 막도록 설정되어 있으므로 첫 적용 후 `storage_ami_ids`를 `null`로 되돌리는 계획도 차단된다. 데이터 계층을 제거하거나 다른 AZ로 옮길 때는 먼저 스냅샷과 데이터 보존 방식을 정한다.
 
-배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 이 출력은 배치 정보다. AMI 제작, 파일시스템 마운트 및 PostgreSQL 데이터 경로 설정, 관리자 접속, DB 계정 초기화, PgBouncer 설정과 SQL 쓰기·읽기 검증은 실제 연동 단계에서 진행한다.
+배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 이 PgBouncer 주소를 `DB_URL`로 자동으로 받는다. AMI 제작, 파일시스템 마운트 및 PostgreSQL 데이터 경로 설정, 관리자 접속, DB 계정 초기화, PgBouncer 설정과 SQL 쓰기·읽기 검증은 실제 연동 단계에서 진행한다.
 
 ## GitHub Actions 배포 준비
 
