@@ -174,7 +174,8 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 - 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 배포 키에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 또 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
 - 최초 기동은 두 AZ의 사설 EC2 한 대씩에서 태스크를 하나씩, 모두 2개 실행한다. 태스크마다 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 승인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
 - 태스크 수 2는 서비스를 만들 때만 적용되고 이후 값은 Terraform이 무시한다. 이미 1개로 떠 있는 환경에 적용하면 2로 늘지 않으므로 ECS에서 원하는 수를 직접 바꾼다. 승인을 기다리는 동안 이 수가 바뀌면 계획 지문이 달라져 적용이 멈추므로 계획부터 다시 실행한다.
-- 호스트(`t3.small`) 한 대에는 태스크가 최대 2개 들어간다(ENI 3개 중 1개는 호스트용). 호스트 두 대에서 원하는 수를 4 이상으로 올리면 새 태스크를 먼저 띄울 자리가 없어 배포가 진행되지 않는다. 그 전에 호스트를 늘린다.
+- 호스트(`t3.small`) 한 대에는 태스크가 최대 2개 들어간다(ENI 3개 중 1개는 호스트용). 호스트 두 대에서 원하는 수를 4 이상으로 올리면 새 태스크를 먼저 띄울 자리가 없어 배포가 진행되지 않는다. 그 전에 `modules/compute/workers.tf`의 호스트 수를 고쳐 수동 계획으로 적용한다. 콘솔에서 호스트 그룹(ASG)만 늘리면 다음 자동 릴리스는 그룹 변경이 섞여 `Non-release changes detected`로 거절되고, 수동 적용은 호스트 수를 되돌려 그 위의 태스크도 내려간다.
+- 원하는 수가 3이면 빈자리가 하나라 새 태스크가 하나씩만 뜬다. 옛 태스크의 등록 해제 지연(따로 설정하지 않아 기본 300초)을 두 번 기다리고 기동 시간도 더해지므로, 계산상 릴리스가 Terraform의 서비스 업데이트 대기 한도(기본 20분)를 넘어 실패로 끝날 수 있다(실측 아님). 이때도 ECS의 배포 자체는 계속 진행된다.
 - 기동 실패 시 ECS 서비스 이벤트와 CloudWatch Logs의 `/ecs/<name>-was`를 확인한다. 로그 보관 기간은 7일이다. 실제 데이터와 토큰은 공유하지 않는다.
 
 ### 2단계 · jihodoo.shop HTTPS 전환
@@ -217,6 +218,12 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 ## 배포 후 확인과 복구
 
 Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크 수와 리비전이 기대값과 일치하는지 검사한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.
+
+이 검사는 태스크가 놓인 가용 영역을 보지 않는다. 적용 뒤 아래 명령으로 두 태스크의 가용 영역이 서로 다른지 확인한다. `<name>`은 Terraform 변수 `name`의 값이다. 같은 영역이 나오면 ECS가 자동으로 재배치하는 중일 수 있으므로 몇 분 뒤 다시 조회한다.
+
+```bash
+aws ecs describe-tasks --region ap-northeast-2 --cluster <name>-was --tasks $(aws ecs list-tasks --region ap-northeast-2 --cluster <name>-was --service-name <name>-was --query 'taskArns[]' --output text) --query 'tasks[].[availabilityZone,lastStatus]' --output table
+```
 
 - **ECS 배포 도중 실패** 시 기존 배포 회로 차단기가 직전 완료 버전으로 복구를 시도한다. 최초 배포에는 돌아갈 완료 버전이 없을 수 있다. ECS 서비스 이벤트, 중지된 태스크 사유와 대상 그룹 상태를 확인한다. 이전 버전이 정상 응답해도 목표 리비전과 다르면 검사를 실패시킨다.
 - **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, 모니터링을 확인한다.
