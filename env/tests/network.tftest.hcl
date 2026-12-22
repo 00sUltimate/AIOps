@@ -47,15 +47,16 @@ run "network_with_shared_nat" {
     error_message = "Baseline workloads must use the first AZ and app scale-out must target the second AZ."
   }
 
-  # 의존과 삭제 순서는 테스트에서 값으로 드러나지 않아 출력의 depends_on을 소스에서 확인한다.
+  # 의존과 삭제 순서는 테스트에서 값으로 드러나지 않아 출력의 depends_on을 소스에서 확인한다. 주석 처리된 의존은 세지 않는다.
   assert {
     condition = alltrue([
       for output_name, resources in {
         app_placement     = ["aws_route.app_default", "aws_route_table_association.app"]
         storage_placement = ["aws_route.data_default", "aws_route_table_association.data", "aws_vpc_security_group_ingress_rule.nat_app"]
-        } : toset(regexall("aws_[a-z_]+[.][a-z_]+", regex(
-          "(?s)\noutput \"${output_name}\" \\{.*?\n  depends_on = \\[(.*?)\\]\n\\}", file("${path.module}/outputs.tf")
-      )[0])) == toset(resources)
+        } : toset(regexall("aws_[a-z_]+[.][a-z_]+", try(regex(
+          "(?s)\noutput \"${output_name}\" \\{.*?\n  depends_on = \\[(.*?)\\]\n\\}",
+          replace(file("${path.module}/outputs.tf"), "/(?s:/[*].*?[*]/)|(#|//)[^\n]*/", "")
+      )[0], ""))) == toset(resources)
     ])
     error_message = "The placement outputs must wait for the routes and route table associations, so a destroy removes the ECS service and the hosts before their NAT path."
   }
