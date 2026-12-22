@@ -20,10 +20,11 @@ variables {
     repository = "tripadvisor/redis"
     digest     = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
   }
-  environment   = { REDIS_MAXMEMORY = "256mb" }
-  secret_name   = "aiops/data"
-  secret_env    = { REDIS_PASSWORD = "REDIS_PASSWORD" }
-  ready_command = "true"
+  environment     = { REDIS_MAXMEMORY = "256mb" }
+  secret_name     = "aiops/data"
+  secret_env      = { REDIS_PASSWORD = "REDIS_PASSWORD" }
+  ready_command   = "true"
+  boot_generation = 3
 }
 
 run "private_host_from_image" {
@@ -52,16 +53,18 @@ run "private_host_from_image" {
       !strcontains(aws_instance.this.user_data, "\r") &&
       strcontains(aws_instance.this.user_data, "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/redis@${var.image.digest}") &&
       strcontains(aws_instance.this.user_data, "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef") &&
-      strcontains(aws_instance.this.user_data, "AIOPS-STORAGE redis ")
+      strcontains(aws_instance.this.user_data, "AIOPS-STORAGE redis ") &&
+      strcontains(aws_instance.this.user_data, "# boot generation 3\n") &&
+      strcontains(aws_instance.this.user_data, "ready() { true; }")
     )
-    error_message = "The user data must pull the image by digest, read the secret by ARN and print the readiness line the gate waits for."
+    error_message = "The user data must carry the boot generation and ready command, pull the image by digest, read the secret by ARN and print the readiness line the gate waits for."
   }
 
   assert {
     condition = (
       data.aws_ecr_image.this.repository_name == "tripadvisor/redis" &&
       data.aws_ecr_image.this.image_digest == var.image.digest &&
-      data.aws_secretsmanager_secret.this.name == "aiops/data"
+      data.aws_secretsmanager_secret.this[0].name == "aiops/data"
     )
     error_message = "Plan must look up the published image by its reviewed digest and the named secret."
   }
@@ -77,7 +80,7 @@ run "private_host_from_image" {
         "secretsmanager:GetSecretValue", "ecr:GetAuthorizationToken",
         "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
       ]) &&
-      jsondecode(aws_iam_role_policy.this.policy).Statement[0].Resource == data.aws_secretsmanager_secret.this.arn &&
+      jsondecode(aws_iam_role_policy.this.policy).Statement[0].Resource == data.aws_secretsmanager_secret.this[0].arn &&
       jsondecode(aws_iam_role_policy.this.policy).Statement[2].Resource == data.aws_ecr_repository.this.arn
     )
     error_message = "The host role must only read its secret and pull its own image."
@@ -113,4 +116,44 @@ run "reject_multiline_environment" {
   }
 
   expect_failures = [var.environment]
+}
+
+run "host_without_secret" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    secret_name = null
+    secret_env  = {}
+  }
+
+  assert {
+    condition = (
+      length(data.aws_secretsmanager_secret.this) == 0 &&
+      !strcontains(aws_instance.this.user_data, "secretsmanager") &&
+      strcontains(aws_instance.this.user_data, "echo '{}' |\n  python3 /opt/aiops-host/env_file.py") &&
+      strcontains(aws_instance.this.user_data, "{\"environment\":{\"REDIS_MAXMEMORY\":\"256mb\"},\"secret_env\":{}}") &&
+      toset(flatten([for statement in jsondecode(aws_iam_role_policy.this.policy).Statement : statement.Action])) == toset([
+        "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
+      ])
+    )
+    error_message = "Without a secret the host must neither look one up nor be allowed to read any, and still write its plain environment."
+  }
+}
+
+run "reject_secret_env_without_secret" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    secret_name = null
+  }
+
+  expect_failures = [var.secret_env]
 }

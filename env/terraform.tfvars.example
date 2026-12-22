@@ -46,6 +46,15 @@ data_secret_name = "aiops/data"
 # 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Redis EC2만 교체된다.
 redis_boot_generation = 0
 
+# ECR의 tripadvisor/nginx에 게시된 이미지 다이제스트. 지정하면 WAS가 데이터 계층에 Nginx로만 접속한다.
+# storage_images와 redis_image_digest가 필요하다. 켜고 끄는 순서는 docs/deployment.md의 Nginx 전환 절 참고.
+# nginx_image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+nginx_image_digest = null
+# WAS가 Nginx 경로로 안정된 것을 확인한 다음 별도 적용으로 true로 바꾼다. WAS에서 데이터 호스트로 직접 가는 규칙을 없앤다.
+nginx_exclusive = false
+# 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Nginx EC2만 교체된다.
+nginx_boot_generation = 0
+
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null
 

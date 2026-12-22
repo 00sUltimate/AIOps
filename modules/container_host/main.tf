@@ -18,7 +18,8 @@ data "aws_ecr_image" "this" {
 }
 
 data "aws_secretsmanager_secret" "this" {
-  name = var.secret_name
+  count = var.secret_name == null ? 0 : 1
+  name  = var.secret_name
 }
 
 resource "aws_iam_role" "this" {
@@ -38,21 +39,23 @@ resource "aws_iam_instance_profile" "this" {
   tags = var.tags
 }
 
-# 부팅 때 secret을 읽고 이미지 하나를 받는 데 필요한 권한만 준다.
+# 부팅 때 지정한 secret을 읽고 이미지 하나를 받는 데 필요한 권한만 준다.
 resource "aws_iam_role_policy" "this" {
   name = "container-host-bootstrap"
   role = aws_iam_role.this.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = data.aws_secretsmanager_secret.this.arn },
+    Statement = concat([
+      for secret in data.aws_secretsmanager_secret.this :
+      { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = secret.arn }
+      ], [
       { Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
       {
         Effect   = "Allow"
         Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
         Resource = data.aws_ecr_repository.this.arn
       },
-    ]
+    ])
   })
 }
 
@@ -66,7 +69,7 @@ resource "aws_instance" "this" {
   user_data = replace(templatefile("${path.module}/bootstrap.sh.tftpl", {
     name            = var.name
     region          = var.region
-    secret_arn      = data.aws_secretsmanager_secret.this.arn
+    secret_arn      = one(data.aws_secretsmanager_secret.this[*].arn)
     registry        = split("/", data.aws_ecr_repository.this.repository_url)[0]
     image           = "${data.aws_ecr_repository.this.repository_url}@${data.aws_ecr_image.this.image_digest}"
     env_file        = file("${path.module}/env_file.py")

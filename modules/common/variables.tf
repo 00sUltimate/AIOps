@@ -33,3 +33,17 @@ variable "redis_enabled" {
   default     = false
   nullable    = false
 }
+
+variable "nginx_enabled" {
+  type        = bool
+  description = "Create the Nginx security group and the app-to-Nginx and Nginx-to-data-tier rules"
+  default     = false
+  nullable    = false
+}
+
+variable "nginx_exclusive" {
+  type        = bool
+  description = "Remove the direct app rules to PgBouncer, PostgreSQL and Redis so that only the Nginx path remains"
+  default     = false
+  nullable    = false
+}

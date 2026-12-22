@@ -1,3 +1,8 @@
+locals {
+  # Nginx를 켜면 WAS는 데이터 계층에 Nginx 주소로만 접속한다. 포트는 같다.
+  nginx_host = one(module.nginx[*].private_ip)
+}
+
 module "network" {
   source = "../modules/network"
 
@@ -24,9 +29,9 @@ module "compute" {
   app_image_tag                = var.was_release == null ? var.app_image_tag : var.was_release.tag
   expected_image_digest        = try(var.was_release.digest, null)
   was_secret_name              = var.was_secret_name
-  was_db_url                   = module.storage.pgbouncer_endpoint == null ? null : "jdbc:postgresql://${module.storage.pgbouncer_endpoint.host}:${module.storage.pgbouncer_endpoint.port}/${var.was_db_name}"
-  was_db_direct_url            = module.storage.postgres_endpoint == null ? null : "jdbc:postgresql://${module.storage.postgres_endpoint.host}:${module.storage.postgres_endpoint.port}/${var.was_db_name}"
-  was_redis_endpoint           = length(module.redis) == 0 ? null : { host = module.redis[0].private_ip, port = 6379 }
+  was_db_url                   = module.storage.pgbouncer_endpoint == null ? null : "jdbc:postgresql://${coalesce(local.nginx_host, module.storage.pgbouncer_endpoint.host)}:${module.storage.pgbouncer_endpoint.port}/${var.was_db_name}"
+  was_db_direct_url            = module.storage.postgres_endpoint == null ? null : "jdbc:postgresql://${coalesce(local.nginx_host, module.storage.postgres_endpoint.host)}:${module.storage.postgres_endpoint.port}/${var.was_db_name}"
+  was_redis_endpoint           = length(module.redis) == 0 ? null : { host = coalesce(local.nginx_host, module.redis[0].private_ip), port = 6379 }
   was_https_enabled            = coalesce(var.was_https_enabled, var.was_release != null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
   app_health_path              = var.app_health_path
@@ -86,6 +91,27 @@ module "redis" {
   boot_generation   = var.redis_boot_generation
 }
 
+# 준비 확인은 수신 여부만 본다. 업스트림까지 확인하면 DB가 잠깐 내려간 동안 Nginx 부팅이 실패한다.
+module "nginx" {
+  count  = var.nginx_image_digest == null ? 0 : 1
+  source = "../modules/container_host"
+
+  name              = "nginx"
+  tags              = var.tags
+  region            = var.region
+  subnet_id         = module.network.storage_placement.data_subnet_id
+  security_group_id = module.common.security_group_ids.nginx
+  instance_type     = "t3.micro"
+  image             = { repository = "tripadvisor/nginx", digest = var.nginx_image_digest }
+  environment = {
+    PGBOUNCER_UPSTREAM = "${module.storage.pgbouncer_endpoint.host}:${module.storage.pgbouncer_endpoint.port}"
+    POSTGRES_UPSTREAM  = "${module.storage.postgres_endpoint.host}:${module.storage.postgres_endpoint.port}"
+    REDIS_UPSTREAM     = "${module.redis[0].private_ip}:6379"
+  }
+  ready_command   = "for port in 6432 5432 6379; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
+  boot_generation = var.nginx_boot_generation
+}
+
 module "observability" {
   source = "../modules/observability"
 
@@ -101,9 +127,11 @@ module "observability" {
 module "common" {
   source = "../modules/common"
 
-  name          = var.name
-  tags          = var.tags
-  vpc_id        = module.network.vpc_id
-  app_port      = var.app_port
-  redis_enabled = var.redis_image_digest != null
+  name            = var.name
+  tags            = var.tags
+  vpc_id          = module.network.vpc_id
+  app_port        = var.app_port
+  redis_enabled   = var.redis_image_digest != null
+  nginx_enabled   = var.nginx_image_digest != null
+  nginx_exclusive = var.nginx_exclusive
 }

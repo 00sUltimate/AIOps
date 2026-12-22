@@ -5,9 +5,11 @@ locals {
     pgbouncer = "PostgreSQL connection pooler"
     postgres  = "Private PostgreSQL database"
     redis     = "Private Redis cache"
+    nginx     = "Single entry to the data tier"
   }
-  security_groups = { for workload, description in local.all_security_groups : workload => description if var.redis_enabled || workload != "redis" }
-  data_workloads  = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis"])
+  optional_workloads = { redis = var.redis_enabled, nginx = var.nginx_enabled }
+  security_groups    = { for workload, description in local.all_security_groups : workload => description if lookup(local.optional_workloads, workload, true) }
+  data_workloads     = setintersection(keys(local.security_groups), ["pgbouncer", "postgres", "redis", "nginx"])
 
   web_ports = toset(["80", "443"])
 
@@ -39,8 +41,43 @@ locals {
       destination = "redis"
       port        = 6379
     }
+    app_to_nginx_pgbouncer = {
+      source      = "app"
+      destination = "nginx"
+      port        = 6432
+    }
+    app_to_nginx_postgres = {
+      source      = "app"
+      destination = "nginx"
+      port        = 5432
+    }
+    app_to_nginx_redis = {
+      source      = "app"
+      destination = "nginx"
+      port        = 6379
+    }
+    nginx_to_pgbouncer = {
+      source      = "nginx"
+      destination = "pgbouncer"
+      port        = 6432
+    }
+    nginx_to_postgres = {
+      source      = "nginx"
+      destination = "postgres"
+      port        = 5432
+    }
+    nginx_to_redis = {
+      source      = "nginx"
+      destination = "redis"
+      port        = 6379
+    }
   }
-  internal_connections = { for name, connection in local.all_connections : name => connection if contains(keys(local.security_groups), connection.destination) }
+  # nginx_exclusive면 앱에서 나가는 내부 연결은 Nginx로 가는 것만 남긴다.
+  internal_connections = {
+    for name, connection in local.all_connections : name => connection
+    if alltrue([for workload in [connection.source, connection.destination] : contains(keys(local.security_groups), workload)]) &&
+    !(var.nginx_exclusive && connection.source == "app" && connection.destination != "nginx")
+  }
 }
 
 resource "aws_security_group" "this" {

@@ -57,6 +57,33 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 - 배포 키: Redis EC2 역할(`aiops-host-*`)의 `iam:PassRole`(`ec2.amazonaws.com` 한정), `tripadvisor/redis`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, `aiops/data`의 `secretsmanager:DescribeSecret`. 역할 · 인라인 정책 · 인스턴스 프로필 관리와 준비 게이트의 `ec2:GetConsoleOutput`은 기존 범위에 든다.
 - 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `TFVARS_JSON`의 `redis_boot_generation`을 1 올려 다시 적용한다. Redis EC2만 교체되고 캐시는 비어서 시작한다.
 
+### Nginx 전환
+
+`nginx_image_digest`를 지정하면 WAS의 DB · Redis 경로가 Nginx 한 대로 바뀐다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.
+
+- `storage_images`와 `redis_image_digest`가 이미 적용돼 있고 WAS가 정상이어야 한다. 둘 중 하나라도 null이면 plan이 실패한다.
+- 서울 리전 ECR의 `tripadvisor/nginx` 저장소에 DockerSource 이미지를 게시한다. 시크릿은 필요 없다.
+- 배포 키: `tripadvisor/nginx`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`. Nginx EC2 역할(`aiops-host-nginx`)의 `iam:PassRole`은 Redis 때 추가한 `aiops-host-*` 범위에 든다.
+
+직접 규칙 제거는 별도 적용으로 나눈다. 새 태스크가 Nginx 경로에서 실패하면 ECS가 직접 주소를 쓰는 옛 작업 정의로 롤백하는데, Terraform은 롤백된 서비스도 안정된 것으로 볼 수 있어 같은 적용에서 규칙을 지우면 돌아온 태스크가 DB를 잃는다.
+
+1. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.nginx[0]`과 `app_to_nginx_*` · `nginx_to_*` 규칙 생성, WAS 작업 정의 교체를 확인한다. 직접 규칙 삭제나 PgBouncer · PostgreSQL · Redis EC2 교체가 있으면 승인하지 않는다. 이 단계에서 WAS가 롤백되어도 직접 경로가 살아 있어 중단되지 않는다.
+2. WAS가 Nginx 경로로 안정됐는지 확인한다.
+   - DB: ECS 서비스가 새 작업 정의 리비전으로 실행 중이고 `/healthz`가 200이어야 한다. 배포 워크플로의 배포 후 확인이 둘 다 검사하며, 롤백됐으면 리비전 불일치로 실패한다.
+   - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 CloudWatch Logs `/ecs/<name>-was`의 새 태스크 스트림에 `failed, falling back to source` 경고가 없어야 한다. 새 태스크의 첫 호출은 연결을 맺다가 경고를 한 번 남길 수 있으니, 이어진 호출에서도 나오면 실패로 본다.
+3. `nginx_exclusive = true`를 넣고 적용한다. 계획은 `module.common`의 `app_to_pgbouncer` · `app_to_postgres` · `app_to_redis` 규칙 삭제(ingress · egress 합쳐 6개)뿐이어야 한다.
+
+되돌리기는 역순이다. 먼저 `nginx_exclusive = false`를 적용해 직접 규칙을 되살리고, 다음에 `nginx_image_digest = null`을 적용한다. `nginx_exclusive = true`인 채로 다이제스트를 null로 바꾸면 plan이 실패하므로 순서를 건너뛸 수 없다.
+
+| 이후의 변경 | 중단 구간 |
+| --- | --- |
+| Nginx 다이제스트 변경, `nginx_boot_generation` 증가, 컨테이너 호스트 부팅 템플릿 수정 | 옛 Nginx 삭제부터 새 Nginx 준비와 WAS 서비스 갱신까지 DB · Redis 전부 |
+| PgBouncer · PostgreSQL · Redis 교체 | 그 호스트의 교체 시간에 위 구간이 이어진다 |
+| Nginx가 교체되는 적용에서 새 WAS 태스크가 실패 | ECS가 되돌리는 직전 작업 정의는 삭제된 옛 Nginx 주소를 가리켜 롤백으로 복구되지 않는다. 원인을 고쳐 다시 적용할 때까지 |
+| 되돌리기의 두 번째 적용 (`nginx_image_digest = null`) | Nginx가 먼저 삭제되므로 WAS 서비스가 직접 주소로 갱신될 때까지 |
+
+Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `nginx_boot_generation`을 1 올려 다시 적용한다. 처음 켤 때 실패했다면 WAS는 아직 직접 경로를 쓰고 있어 중단되지 않는다.
+
 ## 변경 계획과 적용
 
 1. 상태 버킷과 잠금 테이블, 위 정적 키 secret을 먼저 준비한다. GitHub Actions 저장소 Variables에 `PROJECT_ACCOUNT`(12자리 문자열), `STATE_BUCKET`, `LOCK_TABLE`을 지정한다. Secret `TFVARS_JSON`에 검토한 환경 입력을 JSON 객체로 저장한다. 예제의 모든 환경 설정을 반영하고 `aws_account_id`, `region`은 반드시 명시한다. 운영 중인 설정을 일부 생략하면 기본값으로 되돌아갈 수 있다. 애플리케이션 비밀번호는 여기에 넣지 않는다.
@@ -105,10 +132,10 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 
 | 키 | 준비 조건 |
 | --- | --- |
-| `DB_URL` | `storage_images`를 지정해 Terraform이 PgBouncer를 만드는 구성에서는 시크릿에 넣지 않는다. 시크릿에 남아 있는 `DB_URL` 키는 무시된다. Terraform이 `jdbc:postgresql://<PgBouncer 사설 IP>:6432/<was_db_name>`을 태스크 환경 변수로 넣는다 (`was_db_name` 기본값 `tripadvisor`). 그렇지 않으면 태스크에서 접근 가능한 PostgreSQL JDBC 주소를 넣는다. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
+| `DB_URL` | `storage_images`를 지정해 Terraform이 PgBouncer를 만드는 구성에서는 시크릿에 넣지 않는다. 시크릿에 남아 있는 `DB_URL` 키는 무시된다. Terraform이 `jdbc:postgresql://<PgBouncer 사설 IP, Nginx를 켜면 Nginx 사설 IP>:6432/<was_db_name>`을 태스크 환경 변수로 넣는다 (`was_db_name` 기본값 `tripadvisor`). 그렇지 않으면 태스크에서 접근 가능한 PostgreSQL JDBC 주소를 넣는다. PgBouncer를 쓰면 사설 쓰기 엔드포인트와 포트 6432를 지정한다. |
 | `DB_USERNAME`, `DB_PASSWORD` | 대상 DB의 접속 계정. 첫 기동 전 Flyway 마이그레이션 권한과 백업을 점검한다. `storage_images`를 지정한 구성에서는 Storage EC2도 부팅 때 이 두 키를 읽어 데이터 볼륨의 첫 초기화 때 앱 계정(DB 소유자)을 만들고 PgBouncer 인증에 쓴다. 이름은 `postgres`, `replicator`, `pgmonitor`, `pgstats`가 아니어야 하고 줄바꿈을 넣지 않는다. 초기화 뒤에 `DB_PASSWORD`만 바꾸면 PostgreSQL 계정은 예전 비밀번호로 남아 PgBouncer 인증이 깨지므로 PostgreSQL 계정 비밀번호도 같은 값으로 바꿔야 한다. |
-| `DB_DIRECT_URL` | 시크릿 키가 아니다. `storage_images`를 지정한 구성에서만 Terraform이 `jdbc:postgresql://<PostgreSQL 사설 IP>:5432/<was_db_name>`을 태스크 환경 변수로 넣는다. 앱은 Flyway와 Spring Batch 메타데이터에만 이 직결 주소를 쓰고 계정은 `DB_USERNAME`, `DB_PASSWORD`를 그대로 쓴다. 그 밖의 구성에서는 주입하지 않으며 앱은 모두 `DB_URL`로 접속한다. |
-| `REDIS_PASSWORD` | `redis_image_digest`를 지정한 구성에서만 읽는다. `aiops/data`의 `REDIS_PASSWORD`와 같은 값. `REDIS_HOST` · `REDIS_PORT`는 시크릿 키가 아니며 Terraform이 Redis 사설 주소와 6379를 태스크 환경 변수로 넣는다. |
+| `DB_DIRECT_URL` | 시크릿 키가 아니다. `storage_images`를 지정한 구성에서만 Terraform이 `jdbc:postgresql://<PostgreSQL 사설 IP, Nginx를 켜면 Nginx 사설 IP>:5432/<was_db_name>`을 태스크 환경 변수로 넣는다. 앱은 Flyway와 Spring Batch 메타데이터에만 이 직결 주소를 쓰고 계정은 `DB_USERNAME`, `DB_PASSWORD`를 그대로 쓴다. 그 밖의 구성에서는 주입하지 않으며 앱은 모두 `DB_URL`로 접속한다. |
+| `REDIS_PASSWORD` | `redis_image_digest`를 지정한 구성에서만 읽는다. `aiops/data`의 `REDIS_PASSWORD`와 같은 값. `REDIS_HOST` · `REDIS_PORT`는 시크릿 키가 아니며 Terraform이 Redis 사설 주소(Nginx를 켜면 Nginx 사설 주소)와 6379를 태스크 환경 변수로 넣는다. |
 | `JWT_SECRET` | 백엔드가 요구하는 32바이트 이상의 임의 서명 키 |
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
 
