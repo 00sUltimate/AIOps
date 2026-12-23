@@ -76,6 +76,7 @@ resource "aws_iam_role_policy" "core_actions" {
       # DescribeTargetHealth 는 리소스 수준 제한을 지원하지 않는다.
       [{ Effect = "Allow", Action = "elasticloadbalancing:DescribeTargetHealth", Resource = "*" }],
       flatten([for was in module.compute.was_service[*] : [
+        # 코어가 UpdateService 를 직접 부르지는 않지만, AWS 문서가 ECS 대상을 등록하는 쪽에 두 권한을 모두 요구한다.
         {
           Effect   = "Allow"
           Action   = ["ecs:DescribeServices", "ecs:UpdateService"]

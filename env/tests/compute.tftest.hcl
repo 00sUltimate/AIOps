@@ -221,15 +221,28 @@ run "deploy_was_from_ecr" {
       aws_appautoscaling_policy.was_cpu[0].scalable_dimension == "ecs:service:DesiredCount" &&
       one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).target_value == 60 &&
       one(one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).predefined_metric_specification).predefined_metric_type == "ECSServiceAverageCPUUtilization" &&
+      one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).scale_in_cooldown == 300 &&
+      one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).scale_out_cooldown == 300 &&
+      one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).disable_scale_in != true &&
+      length(aws_appautoscaling_target.was[0].suspended_state) == 0 &&
       output.was_scalable_target_arn == aws_appautoscaling_target.was[0].arn && output.was_max_count == 6
     )
-    error_message = "The WAS service must scale between one and four tasks on a 60 percent average CPU target, with six tasks as the hard limit."
+    error_message = "The WAS service must scale between one and four tasks on a 60 percent average CPU target in both directions with 300-second cooldowns, with six tasks as the hard limit."
   }
 
   # 위의 desired_count 와 같은 이유로 소스로 단언한다.
   assert {
     condition     = length(aws_appautoscaling_target.was) == 1 && can(regex("\\n\\s*ignore_changes\\s*=\\s*\\[max_capacity\\]", file("../modules/compute/ecs.tf")))
     error_message = "Terraform must not revert the maximum task count raised by the core."
+  }
+
+  assert {
+    condition = (
+      length(aws_appautoscaling_policy.was_cpu) == 1 &&
+      can(regex("\\n\\s*replace_triggered_by\\s*=\\s*\\[aws_ecs_service\\.app\\[0\\]\\.id\\]", file("../modules/compute/ecs.tf"))) &&
+      can(regex("\\n\\s*replace_triggered_by\\s*=\\s*\\[aws_appautoscaling_target\\.was\\[0\\]\\.arn\\]", file("../modules/compute/ecs.tf")))
+    )
+    error_message = "Replacing the service must recreate the scaling target, and replacing the target must recreate its policy."
   }
 
   assert {

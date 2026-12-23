@@ -297,11 +297,17 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 
 - **확장**: 서비스의 원하는 태스크 수가 늘어 `scale-out`에 자리가 없으면 태스크가 `PROVISIONING`으로 기다리고, ECS가 호스트를 늘린 뒤 배치한다. 0대에서 시작할 때는 [한 번에 2대](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cluster-auto-scaling.html)를 띄우며 수 분이 걸린다.
 - **태스크 수**: Application Auto Scaling이 서비스의 평균 CPU 사용률 60%를 목표로 1~4개 사이에서 바꾼다. [배포 중에는 늘리기만 하고 줄이지 않는다](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-targettracking.html). 최대치에 닿은 채 부하가 이어지면 코어가 최대치를 6까지 올린다. 콘솔에서 직접 바꾼 태스크 수는 오토 스케일링이 다시 바꿀 수 있고, `TargetTracking-`으로 시작하는 CloudWatch 알람은 AWS가 관리하므로 고치거나 지우지 않는다.
+- **최대치 되돌리기**: 코어는 최대치를 내리지 않고 Terraform은 변경을 무시하므로, 올라간 최대치는 운영자가 내린다. 실행 중인 태스크가 4개보다 많으면 4개로 줄어든다.
+
+  ```bash
+  aws application-autoscaling register-scalable-target --region ap-northeast-2 --service-namespace ecs --resource-id service/<name>-was/<name>-was --scalable-dimension ecs:service:DesiredCount --max-capacity 4
+  ```
+
 - **축소**: 태스크가 모두 빠진 `scale-out` 호스트만 ECS가 종료 보호를 풀고 내린다. 태스크가 없으면 0대로 돌아간다.
 - **스팟 회수**: AWS가 2분 전에 알리면 ECS [관리형 드레이닝](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/managed-instance-draining.html)이 호스트를 `DRAINING`으로 바꾸고 대체 태스크를 요청한다. 종료 보호는 회수를 막지 못한다. ALB 등록 해제 지연(기본 300초)이 2분보다 길어 오래 걸리는 요청은 끊길 수 있다. 대체 태스크도 `scale-out`에 배정되면 새 호스트가 뜰 때까지 처리량이 줄어든다.
 - **스팟 용량 부족**: Auto Scaling이 스팟 요청을 반복하고 태스크는 `PROVISIONING`에 머문다. 오래 자리를 얻지 못한 태스크는 중지되고 서비스가 새로 요청한다. 온디맨드로 대신 띄우지 않고, `scale-out` 몫의 태스크를 `primary`의 빈자리로 옮기지도 않는다. `primary`의 태스크는 계속 응답한다. ECS 서비스 이벤트와 `<name>-ecs-scale-out` 그룹의 활동 기록에서 원인을 확인한다.
 - **배포**: 새 태스크가 `scale-out`에 배정되면 배포도 스팟 호스트를 기다린다. 태스크가 1개일 때 새 태스크가 `primary`에 남는지는 실제 AWS에서 확인하지 않았다. 첫 릴리스 때 [배포 후 확인](#배포-후-확인과-복구)의 태스크 조회 명령으로 확인한다. 유일한 태스크가 `<name>-was-scale-out`에 놓였으면 스팟 회수가 곧 서비스 중단이 될 수 있으므로 서비스를 재배포(`aws ecs update-service --force-new-deployment`)하고 다시 조회한다. 재배포가 태스크를 `primary`로 옮긴다는 보장은 없다.
-- **배치 비율 변경**: capacity provider strategy를 바꾸면 weight만 고쳐도 Terraform이 서비스를 지우고 다시 만든다. 그동안 WAS가 중단되고 태스크 수는 1로 돌아간다. 계획에 `aws_ecs_service.app`의 교체가 보이면 중단 시간을 잡고 적용한다.
+- **배치 비율 변경**: capacity provider strategy를 바꾸면 weight만 고쳐도 Terraform이 서비스를 지우고 다시 만든다. 그동안 WAS가 중단되고 태스크 수는 1로 돌아간다. 서비스가 교체되면 오토 스케일링 대상과 정책도 함께 다시 만들어져 최대치는 4로 돌아가고, 코어의 최대치 권한은 새 대상에 맞춰 갱신된다. 계획에 `aws_ecs_service.app`의 교체가 보이면 중단 시간을 잡고 적용한다.
 - **`primary` 호스트 장애**: Auto Scaling이 새 호스트를 띄울 때까지 그 태스크가 없다. 태스크가 1개뿐이면 서비스가 멈춘다.
 
 첫 적용이 서비스 안정화를 기다리다 실패하고 태스크가 `PROVISIONING`이면 `primary` 호스트가 capacity provider에 연결됐는지 본다. 연결 전에 클러스터에 등록된 호스트는 [연결되지 않을 수 있다](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/asg-capacity-providers.html).

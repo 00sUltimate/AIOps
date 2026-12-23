@@ -118,6 +118,8 @@ resource "aws_appautoscaling_target" "was" {
   lifecycle {
     # 생성 뒤의 최대치는 코어가 올린다.
     ignore_changes = [max_capacity]
+    # 서비스가 교체되면 AWS의 대상은 사라지는데 이름은 그대로라 계획에 변경이 나오지 않는다. 태스크 정의 갱신에는 교체되지 않게 id만 본다.
+    replace_triggered_by = [aws_ecs_service.app[0].id]
   }
 }
 
@@ -132,9 +134,17 @@ resource "aws_appautoscaling_policy" "was_cpu" {
 
   target_tracking_scaling_policy_configuration {
     target_value = 60
+    # 생략하면 provider 가 0 을 보내 AWS 기본값 (300초) 이 적용되지 않는다.
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 300
 
     predefined_metric_specification {
       predefined_metric_type = "ECSServiceAverageCPUUtilization"
     }
+  }
+
+  lifecycle {
+    # 대상을 지우면 AWS가 정책도 함께 지운다.
+    replace_triggered_by = [aws_appautoscaling_target.was[0].arn]
   }
 }
