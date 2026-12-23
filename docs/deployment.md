@@ -121,11 +121,30 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 | 이후의 변경 | 중단 구간 |
 | --- | --- |
 | Nginx 다이제스트 변경, `nginx_boot_generation` 증가, 컨테이너 호스트 부팅 템플릿 수정 | 옛 Nginx 삭제부터 새 Nginx 준비와 WAS 서비스 갱신까지 DB · Redis 전부 |
+| `was_log_store_enabled` 켜기 · 끄기 | 위와 같고, MongoDB도 함께 교체되어 중단된다 |
 | PgBouncer · PostgreSQL · Redis 교체 | 그 호스트의 교체 시간에 위 구간이 이어진다 |
 | Nginx가 교체되는 적용에서 새 WAS 태스크가 실패 | ECS가 되돌리는 직전 작업 정의는 삭제된 옛 Nginx 주소를 가리켜 롤백으로 복구되지 않는다. 원인을 고쳐 다시 적용할 때까지 |
 | 되돌리기의 두 번째 적용 (`nginx_image_digest = null`) | Nginx가 먼저 삭제되므로 WAS 서비스가 직접 주소로 갱신될 때까지 |
 
 Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고친 뒤 `nginx_boot_generation`을 1 올려 다시 적용한다. 처음 켤 때 실패했다면 WAS는 아직 직접 경로를 쓰고 있어 중단되지 않는다.
+
+### 앱 로그 적재 경로
+
+`was_log_store_enabled = true`는 WAS가 Nginx `27017`을 거쳐 MongoDB의 `aiops.app_logs`에 쓰는 경로를 연다. 로그를 보내는 WAS 쪽 전달기는 아직 없다. 이 절의 동작은 실제 AWS에서 검증하지 않았다.
+
+**켜는 적용에서 MongoDB EC2와 Nginx EC2가 교체된다.** 옛 Nginx 삭제부터 새 Nginx 준비와 WAS 서비스 갱신까지 WAS는 DB와 Redis를 모두 잃고, MongoDB가 돌아올 때까지 코어도 MongoDB를 잃는다. 점검 시간에 적용한다.
+
+1. `aiops/data` 시크릿(다른 이름은 `data_secret_name`)에 `MONGO_LOG_USER`와 `MONGO_LOG_PASSWORD`를 비어 있지 않은 문자열로 넣는다(줄바꿈 금지). 사용자 이름은 `MONGO_CORE_USER`와 달라야 한다. 키가 없으면 MongoDB 부팅이 `FAIL secret`으로 끝난다.
+2. 로그 적재를 지원하는 DockerSource의 nginx · mongodb 이미지를 게시하고 다이제스트를 확인한다.
+   - `27017`이 없는 옛 Nginx 이미지로 켜면 준비 확인이 `FAIL ready`로 끝난다. 옛 Nginx는 이미 삭제됐고 WAS는 새 주소로 갱신되지 않으므로, 고쳐서 다시 적용할 때까지 DB · Redis가 끊긴다.
+   - 로그 적재를 지원하지 않는 옛 MongoDB 이미지로 켜도 `FAIL ready`로 끝난다. 지원하는 이미지의 다이제스트로 바꿔 다시 적용한다.
+3. `TFVARS_JSON`에 새 `nginx_image_digest` · `mongodb_image_digest`와 `was_log_store_enabled = true`를 함께 넣어 한 번에 적용한다. 나눠 적용하면 교체와 중단이 두 번 일어난다. 상한을 바꾸려면 `was_log_store_capped_bytes`(바이트)도 넣는다. 1MiB(`1048576`) 이상이고 `mongodb_data_volume_size_gib`의 절반 이하여야 하며, 아니면 plan이 실패한다.
+4. 계획에서 `app_to_nginx_mongodb` · `nginx_to_mongodb` 규칙 생성(ingress · egress 합쳐 4개), MongoDB · Nginx EC2 교체, WAS 작업 정의 교체를 확인한다. MongoDB 데이터 볼륨이나 네트워크 인터페이스의 교체 · 삭제가 있으면 승인하지 않는다. `data_replicas`에 `mongodb`가 있으면 새 `mongodb_image_digest`로 instance refresh가 떠 있는 멤버도 교체한다.
+5. 적용 뒤 [Nginx 전환](#nginx-전환)의 2번과 같은 방법으로 WAS의 DB · Redis 경로를 확인한다. 전달기를 붙이기 전까지 로그 경로 자체(Nginx → MongoDB 연결, 계정 인증)는 확인되지 않는다.
+
+- **MongoDB만 부팅에 실패한 경우**: Nginx는 MongoDB의 준비를 기다리지 않으므로 WAS의 DB · Redis 경로는 돌아온다. 원인을 고치고 `mongodb_boot_generation`을 1 올려 다시 적용한다.
+- **상한 변경**: `was_log_store_capped_bytes`를 바꾸면 MongoDB EC2만 교체된다. 줄이면 넘치는 오래된 로그가 지워진다.
+- **끄기**: `was_log_store_enabled = false`를 적용하면 두 EC2가 다시 교체되고 같은 중단이 생긴다. 이미 만든 계정과 `app_logs` 컬렉션은 MongoDB에 남는다. `nginx_image_digest`나 `mongodb_image_digest`를 null로 바꾸려면 먼저 끄거나 같은 적용에서 끈다.
 
 ### PostgreSQL 복제본
 

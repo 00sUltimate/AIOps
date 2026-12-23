@@ -156,8 +156,10 @@ module "nginx" {
       REDIS_UPSTREAM     = "${module.redis[0].private_ip}:6379"
     },
     { for replica in module.postgres_replica : "POSTGRES_REPLICA_UPSTREAM" => "${replica.stable_ip}:5432" },
+    # 준비를 기다리지 않는 주소를 써서 MongoDB의 부팅 실패가 WAS의 DB · Redis 경로를 막지 않게 한다.
+    var.was_log_store_enabled ? { MONGODB_UPSTREAM = "${module.mongodb[0].stable_ip}:27017" } : {},
   )
-  ready_command   = "for port in 6432 5432 6379${contains(var.data_replicas, "postgres") ? " 5433" : ""}; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
+  ready_command   = "for port in 6432 5432 6379${contains(var.data_replicas, "postgres") ? " 5433" : ""}${var.was_log_store_enabled ? " 27017" : ""}; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
   boot_generation = var.nginx_boot_generation
   exporters       = local.host_exporters["nginx"]
 }
@@ -176,14 +178,21 @@ module "mongodb" {
   stable_address    = true
   instance_type     = "t3.small"
   image             = { repository = "tripadvisor/mongodb", digest = var.mongodb_image_digest }
-  environment       = { MONGO_REPLSET = "rs0", MONGO_CORE_DB = "aiops" }
-  secret_name       = var.data_secret_name
+  environment = merge(
+    { MONGO_REPLSET = "rs0", MONGO_CORE_DB = "aiops" },
+    var.was_log_store_enabled ? { MONGO_LOG_CAPPED_BYTES = tostring(var.was_log_store_capped_bytes) } : {},
+  )
+  secret_name = var.data_secret_name
+  # 없는 키가 있으면 부팅이 실패하므로 로그 계정은 켰을 때만 요구한다.
   secret_env = {
-    for key in [
-      "MONGO_INITDB_ROOT_USERNAME", "MONGO_INITDB_ROOT_PASSWORD",
-      "MONGO_MONITOR_USER", "MONGO_MONITOR_PASSWORD",
-      "MONGO_CORE_USER", "MONGO_CORE_PASSWORD",
-    ] : key => key
+    for key in concat(
+      [
+        "MONGO_INITDB_ROOT_USERNAME", "MONGO_INITDB_ROOT_PASSWORD",
+        "MONGO_MONITOR_USER", "MONGO_MONITOR_PASSWORD",
+        "MONGO_CORE_USER", "MONGO_CORE_PASSWORD",
+      ],
+      var.was_log_store_enabled ? ["MONGO_LOG_USER", "MONGO_LOG_PASSWORD"] : [],
+    ) : key => key
   }
   secret_files = { "/run/secrets/mongo-keyfile" = "MONGO_KEYFILE" }
   data_volume = {
@@ -193,11 +202,15 @@ module "mongodb" {
   }
   # 멤버 목록에 닿지 않는 2번째 멤버가 있으면 종료에 약 18초가 걸린다. 이미지 README가 40초를 요구한다.
   stop_timeout = 40
-  ready_command = join(" && ", [
-    "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
-    "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
-    "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
-  ])
+  ready_command = join(" && ", concat(
+    # 로그 적재를 모르는 옛 이미지는 설정을 무시하고 정상으로 뜨므로 여기서 실패시킨다.
+    var.was_log_store_enabled ? ["docker exec mongodb grep -q MONGO_LOG_CAPPED_BYTES /usr/local/bin/rs-init.sh"] : [],
+    [
+      "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
+      "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
+      "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
+    ],
+  ))
   boot_generation = var.mongodb_boot_generation
   exporters       = local.host_exporters["mongodb"]
 }
@@ -235,15 +248,16 @@ moved {
 module "common" {
   source = "../modules/common"
 
-  name               = var.name
-  tags               = var.tags
-  vpc_id             = module.network.vpc_id
-  app_port           = var.app_port
-  redis_enabled      = var.redis_image_digest != null
-  nginx_enabled      = var.nginx_image_digest != null
-  mongodb_enabled    = var.mongodb_image_digest != null
-  monitoring_enabled = var.observability_images != null
-  core_enabled       = var.core_image_digest != null
-  nginx_exclusive    = var.nginx_exclusive
-  data_replicas      = var.data_replicas
+  name                  = var.name
+  tags                  = var.tags
+  vpc_id                = module.network.vpc_id
+  app_port              = var.app_port
+  redis_enabled         = var.redis_image_digest != null
+  nginx_enabled         = var.nginx_image_digest != null
+  mongodb_enabled       = var.mongodb_image_digest != null
+  monitoring_enabled    = var.observability_images != null
+  core_enabled          = var.core_image_digest != null
+  nginx_exclusive       = var.nginx_exclusive
+  data_replicas         = var.data_replicas
+  was_log_store_enabled = var.was_log_store_enabled
 }

@@ -94,7 +94,7 @@ variable "redis_image_digest" {
 
 variable "data_secret_name" {
   type        = string
-  description = "Data tier Secrets Manager JSON secret: REDIS_PASSWORD for the Redis host, PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD for the storage hosts, MONGO_* for the MongoDB host"
+  description = "Data tier Secrets Manager JSON secret: REDIS_PASSWORD for the Redis host, PG_REPLICATION_PASSWORD and PG_MONITOR_PASSWORD for the storage hosts, MONGO_* for the MongoDB host (MONGO_LOG_* only with was_log_store_enabled)"
   default     = "aiops/data"
   nullable    = false
 }
@@ -205,6 +205,36 @@ variable "mongodb_boot_generation" {
   validation {
     condition     = var.mongodb_boot_generation >= 0 && floor(var.mongodb_boot_generation) == var.mongodb_boot_generation
     error_message = "mongodb_boot_generation must be a non-negative integer."
+  }
+}
+
+variable "was_log_store_enabled" {
+  type        = bool
+  description = "Open the WAS log path to MongoDB through Nginx 27017 and create the insert-only log account from MONGO_LOG_USER and MONGO_LOG_PASSWORD in data_secret_name. Needs nginx_image_digest and mongodb_image_digest. Changing it replaces the MongoDB and Nginx hosts, and the WAS loses the data tier until it moves to the new Nginx address."
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.was_log_store_enabled || (var.nginx_image_digest != null && var.mongodb_image_digest != null)
+    error_message = "was_log_store_enabled needs both nginx_image_digest and mongodb_image_digest, because the WAS reaches MongoDB only through Nginx."
+  }
+}
+
+variable "was_log_store_capped_bytes" {
+  type        = number
+  description = "Size limit of the capped app_logs collection in bytes. The oldest logs are dropped beyond it. At least 1 MiB and, with was_log_store_enabled, at most half of mongodb_data_volume_size_gib. Changing it replaces the MongoDB host while was_log_store_enabled is true."
+  default     = 5368709120
+  nullable    = false
+
+  validation {
+    condition     = var.was_log_store_capped_bytes >= 1048576 && floor(var.was_log_store_capped_bytes) == var.was_log_store_capped_bytes
+    error_message = "was_log_store_capped_bytes must be an integer of at least 1048576 (1 MiB)."
+  }
+
+  # 끈 상태에서는 보지 않는다. 작은 볼륨을 쓰는 기존 배포가 기본값 때문에 막히지 않게 한다.
+  validation {
+    condition     = !var.was_log_store_enabled || var.was_log_store_capped_bytes <= var.mongodb_data_volume_size_gib * pow(1024, 3) / 2
+    error_message = "was_log_store_capped_bytes must be at most half of mongodb_data_volume_size_gib, to leave room for the indexes and the core data."
   }
 }
 

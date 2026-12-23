@@ -399,6 +399,47 @@ run "common_security_with_replicas" {
   }
 }
 
+# 로그 경로도 nginx_exclusive에서 남아야 하고, 앱에서 MongoDB로 직접 가는 규칙은 어느 쪽에도 없어야 한다.
+run "common_security_with_log_store" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name                  = "aiops"
+    vpc_id                = "vpc-0123456789abcdef0"
+    redis_enabled         = true
+    nginx_enabled         = true
+    mongodb_enabled       = true
+    nginx_exclusive       = true
+    was_log_store_enabled = true
+  }
+
+  assert {
+    condition = (
+      {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        if !contains([
+          "alb_to_app", "app_to_nginx_pgbouncer", "app_to_nginx_postgres", "app_to_nginx_redis",
+          "nginx_to_pgbouncer", "nginx_to_postgres", "nginx_to_redis", "pgbouncer_to_postgres",
+        ], name)
+        } == {
+        app_to_nginx_mongodb = "${output.security_group_ids.app}->${output.security_group_ids.nginx}:tcp:27017-27017"
+        nginx_to_mongodb     = "${output.security_group_ids.nginx}->${output.security_group_ids.mongodb}:tcp:27017-27017"
+      } &&
+      {
+        for name, rule in aws_vpc_security_group_egress_rule.internal : name =>
+        "${rule.security_group_id}->${rule.referenced_security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        } == {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+      }
+    )
+    error_message = "The log store must add only 27017 from the app to Nginx and from Nginx to MongoDB, on both endpoints."
+  }
+}
+
 run "common_security_with_one_replica" {
   module {
     source = "../modules/common"
