@@ -36,13 +36,13 @@ run "private_host_from_image" {
 
   assert {
     condition = (
-      aws_instance.this.subnet_id == var.subnet_id && aws_instance.this.instance_type == "t3.micro" &&
-      !aws_instance.this.associate_public_ip_address &&
-      aws_instance.this.vpc_security_group_ids == toset([var.security_group_id]) &&
-      one(aws_instance.this.metadata_options).http_tokens == "required" &&
-      aws_instance.this.user_data_replace_on_change && one(aws_instance.this.root_block_device).encrypted &&
-      aws_instance.this.iam_instance_profile == "aiops-host-redis" &&
-      aws_instance.this.tags.Name == "aiops-host-redis"
+      aws_instance.this[0].subnet_id == var.subnet_id && aws_instance.this[0].instance_type == "t3.micro" &&
+      !aws_instance.this[0].associate_public_ip_address &&
+      aws_instance.this[0].vpc_security_group_ids == toset([var.security_group_id]) &&
+      one(aws_instance.this[0].metadata_options).http_tokens == "required" &&
+      aws_instance.this[0].user_data_replace_on_change && one(aws_instance.this[0].root_block_device).encrypted &&
+      aws_instance.this[0].iam_instance_profile == "aiops-host-redis" &&
+      aws_instance.this[0].tags.Name == "aiops-host-redis"
     )
     error_message = "The host must be private, require IMDSv2 and use the supplied subnet and security group."
   }
@@ -50,12 +50,12 @@ run "private_host_from_image" {
   # 게이트가 이 인스턴스에 묶였는지 (triggers_replace == id) 는 plan 에서 둘 다 미정이라 단언할 수 없다.
   assert {
     condition = (
-      !strcontains(aws_instance.this.user_data, "\r") &&
-      strcontains(aws_instance.this.user_data, "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/redis@${var.image.digest}") &&
-      strcontains(aws_instance.this.user_data, "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef") &&
-      strcontains(aws_instance.this.user_data, "AIOPS-STORAGE redis ") &&
-      strcontains(aws_instance.this.user_data, "# boot generation 3\n") &&
-      strcontains(aws_instance.this.user_data, "ready() { true; }")
+      !strcontains(aws_instance.this[0].user_data, "\r") &&
+      strcontains(aws_instance.this[0].user_data, "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/redis@${var.image.digest}") &&
+      strcontains(aws_instance.this[0].user_data, "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:aiops/data-abcdef") &&
+      strcontains(aws_instance.this[0].user_data, "AIOPS-STORAGE redis ") &&
+      strcontains(aws_instance.this[0].user_data, "# boot generation 3\n") &&
+      strcontains(aws_instance.this[0].user_data, "ready() { true; }")
     )
     error_message = "The user data must carry the boot generation and ready command, pull the image by digest, read the secret by ARN and print the readiness line the gate waits for."
   }
@@ -133,9 +133,9 @@ run "host_without_secret" {
   assert {
     condition = (
       length(data.aws_secretsmanager_secret.this) == 0 &&
-      !strcontains(aws_instance.this.user_data, "secretsmanager") &&
-      strcontains(aws_instance.this.user_data, "echo '{}' |\n  python3 /opt/aiops-host/env_file.py") &&
-      strcontains(aws_instance.this.user_data, "{\"environment\":{\"REDIS_MAXMEMORY\":\"256mb\"},\"secret_env\":{}}") &&
+      !strcontains(aws_instance.this[0].user_data, "secretsmanager") &&
+      strcontains(aws_instance.this[0].user_data, "echo '{}' |\n  python3 /opt/aiops-host/env_file.py") &&
+      strcontains(aws_instance.this[0].user_data, "{\"environment\":{\"REDIS_MAXMEMORY\":\"256mb\"},\"secret_env\":{}}") &&
       toset(flatten([for statement in jsondecode(aws_iam_role_policy.this.policy).Statement : statement.Action])) == toset([
         "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
       ])
@@ -168,13 +168,22 @@ run "user_data_without_exporters_is_pinned" {
   }
 
   assert {
-    condition     = sha256(aws_instance.this.user_data) == "b5278b73ed8393dd4ea02e4cd79fd71931bdde515a8fd707f8beb17bcb12247e"
+    condition     = sha256(aws_instance.this[0].user_data) == "b5278b73ed8393dd4ea02e4cd79fd71931bdde515a8fd707f8beb17bcb12247e"
     error_message = "The user data of a host without exporters changed, which replaces every running host."
   }
 
   assert {
-    condition     = aws_instance.this.tags == tomap({ Name = "aiops-host-redis" })
+    condition     = aws_instance.this[0].tags == tomap({ Name = "aiops-host-redis" })
     error_message = "A host without exporters must not be tagged as a metrics target."
+  }
+
+  assert {
+    condition = (
+      length(aws_instance.this) == 1 && length(terraform_data.ready) == 1 &&
+      length(aws_launch_template.this) == 0 && length(aws_autoscaling_group.this) == 0 &&
+      output.asg_name == null && output.stable_ip == null
+    )
+    error_message = "Without standby the host must stay one gated on-demand instance, with no Spot launch template, group or separate interface."
   }
 }
 
@@ -188,8 +197,8 @@ run "host_without_volume_or_interface" {
   assert {
     condition = (
       length(aws_ebs_volume.data) == 0 && length(aws_volume_attachment.data) == 0 && length(aws_network_interface.this) == 0 && output.data_volume_id == null &&
-      !strcontains(aws_instance.this.user_data, "/srv/") && !strcontains(aws_instance.this.user_data, "--mount") &&
-      strcontains(aws_instance.this.user_data, "ExecStop=/usr/bin/docker stop -t 30 redis\nRestart=always\n")
+      !strcontains(aws_instance.this[0].user_data, "/srv/") && !strcontains(aws_instance.this[0].user_data, "--mount") &&
+      strcontains(aws_instance.this[0].user_data, "ExecStop=/usr/bin/docker stop -t 30 redis\nRestart=always\n")
     )
     error_message = "Without a data volume and secret files the host must plan no volume or separate interface, mount nothing and keep the 30 second stop timeout."
   }
@@ -273,7 +282,7 @@ run "exporters_beside_container" {
   }
 
   assert {
-    condition     = split("\nready\nmark READY\n", aws_instance.this.user_data)[1] == <<-EOT
+    condition     = split("\nready\nmark READY\n", aws_instance.this[0].user_data)[1] == <<-EOT
 
       # 수집기는 부가 기능이라 여기부터의 실패는 FAIL로 남기지 않는다. 이미지 pull도 유닛이 재시도한다.
       trap - EXIT
@@ -330,7 +339,7 @@ run "exporters_beside_container" {
   }
 
   assert {
-    condition = strcontains(aws_instance.this.user_data, <<-EOT
+    condition = strcontains(aws_instance.this[0].user_data, <<-EOT
         python3 /opt/aiops-host/env_file.py /opt/aiops-host/config.json >/run/aiops-host/redis.env.tmp
       # 수집기에는 자기 변수만 넘긴다.
       {
@@ -344,7 +353,7 @@ run "exporters_beside_container" {
   }
 
   assert {
-    condition     = aws_instance.this.tags == tomap({ Project = "test", Name = "aiops-host-redis", MetricsRole = "redis", MetricsTargets = "node:9100 redis:9121" })
+    condition     = aws_instance.this[0].tags == tomap({ Project = "test", Name = "aiops-host-redis", MetricsRole = "redis", MetricsTargets = "node:9100 redis:9121" })
     error_message = "The instance must be tagged with its role and the job and port of every exporter it runs."
   }
 }
@@ -373,10 +382,10 @@ run "exporter_optional_fields" {
 
   assert {
     condition = (
-      strcontains(aws_instance.this.user_data, "no-new-privileges nginx/nginx-prometheus-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111\n") &&
-      strcontains(aws_instance.this.user_data, "no-new-privileges --env-file /run/aiops-host/other-exporter.env example/other@") &&
-      !strcontains(aws_instance.this.user_data, "nginx-exporter.env") && !strcontains(aws_instance.this.user_data, "PartOf=") &&
-      !strcontains(aws_instance.this.user_data, "WantedBy=aiops-")
+      strcontains(aws_instance.this[0].user_data, "no-new-privileges nginx/nginx-prometheus-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111\n") &&
+      strcontains(aws_instance.this[0].user_data, "no-new-privileges --env-file /run/aiops-host/other-exporter.env example/other@") &&
+      !strcontains(aws_instance.this[0].user_data, "nginx-exporter.env") && !strcontains(aws_instance.this[0].user_data, "PartOf=") &&
+      !strcontains(aws_instance.this[0].user_data, "WantedBy=aiops-")
     )
     error_message = "An exporter must get an env file only when it asks for a secret, and no tie to a container of another name."
   }
@@ -473,9 +482,9 @@ run "stable_address" {
       length(aws_network_interface.this) == 1 &&
       one(aws_network_interface.this).subnet_id == var.subnet_id &&
       one(aws_network_interface.this).security_groups == toset([var.security_group_id]) &&
-      length(aws_instance.this.network_interface) == 1 &&
-      one(aws_instance.this.network_interface).device_index == 0 &&
-      !one(aws_instance.this.network_interface).delete_on_termination &&
+      length(aws_instance.this[0].network_interface) == 1 &&
+      one(aws_instance.this[0].network_interface).device_index == 0 &&
+      !one(aws_instance.this[0].network_interface).delete_on_termination &&
       output.wiring.subnet_id == var.subnet_id && output.wiring.security_group_ids == toset([var.security_group_id])
     )
     error_message = "A stable address must come from a separate interface in the supplied subnet and security group that is the primary interface of the host and outlives it."
@@ -526,7 +535,7 @@ run "volume_and_interface_wiring" {
 
   assert {
     condition = (
-      strcontains(aws_instance.this.user_data, "device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0123456789abcdef0\n") &&
+      strcontains(aws_instance.this[0].user_data, "device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0123456789abcdef0\n") &&
       aws_volume_attachment.data[0].volume_id == "vol-0123456789abcdef0" &&
       aws_volume_attachment.data[0].instance_id == "i-0123456789abcdef0"
     )
@@ -535,17 +544,17 @@ run "volume_and_interface_wiring" {
 
   assert {
     condition = (
-      one(aws_instance.this.network_interface).network_interface_id == "eni-0123456789abcdef0" &&
-      aws_instance.this.subnet_id == "subnet-unset" &&
-      aws_instance.this.vpc_security_group_ids == toset(["sg-unset"]) &&
-      aws_instance.this.associate_public_ip_address
+      one(aws_instance.this[0].network_interface).network_interface_id == "eni-0123456789abcdef0" &&
+      aws_instance.this[0].subnet_id == "subnet-unset" &&
+      aws_instance.this[0].vpc_security_group_ids == toset(["sg-unset"]) &&
+      aws_instance.this[0].associate_public_ip_address
     )
     error_message = "A host with a stable address must use the separate interface and leave the subnet, security group and public address arguments to it."
   }
 
   assert {
     condition = (
-      aws_instance.this.tags == tomap({ Name = "aiops-host-redis", MetricsRole = "redis", MetricsTargets = "node:9100" }) &&
+      aws_instance.this[0].tags == tomap({ Name = "aiops-host-redis", MetricsRole = "redis", MetricsTargets = "node:9100" }) &&
       aws_ebs_volume.data[0].tags == tomap({ Name = "aiops-host-redis-data" }) &&
       aws_network_interface.this[0].tags == tomap({ Name = "aiops-host-redis" })
     )
@@ -614,4 +623,195 @@ run "reject_empty_data_volume" {
   }
 
   expect_failures = [var.data_volume]
+}
+
+run "standby_group" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    name = "redis-replica"
+    tags = { Project = "test" }
+    standby = {
+      availability_zone    = "ap-northeast-2a"
+      metrics_role         = "redis"
+      root_volume_size_gib = 20
+    }
+    exporters = {
+      node = { image = "prom/node-exporter@sha256:1111111111111111111111111111111111111111111111111111111111111111", port = 9100 }
+      redis = {
+        image = "oliver006/redis_exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        port  = 9121
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(aws_instance.this) == 0 && length(terraform_data.ready) == 0 &&
+      length(aws_ebs_volume.data) == 0 && length(aws_volume_attachment.data) == 0
+    )
+    error_message = "A standby must plan no EC2 instance, readiness gate or data volume."
+  }
+
+  assert {
+    condition = (
+      aws_autoscaling_group.this[0].min_size == 0 && aws_autoscaling_group.this[0].max_size == 1 &&
+      aws_autoscaling_group.this[0].desired_capacity == 0 &&
+      aws_autoscaling_group.this[0].availability_zones == toset(["ap-northeast-2a"]) &&
+      length(aws_autoscaling_group.this[0].mixed_instances_policy) == 0 &&
+      one(aws_autoscaling_group.this[0].instance_refresh).strategy == "Rolling" &&
+      one(one(aws_autoscaling_group.this[0].instance_refresh).preferences).min_healthy_percentage == 0 &&
+      aws_autoscaling_group.this[0].name == "aiops-host-redis-replica" && output.asg_name == "aiops-host-redis-replica"
+    )
+    error_message = "The standby group must start empty, hold at most one node in the given zone and remove the old node before starting a new one."
+  }
+
+  assert {
+    condition = (
+      one(aws_launch_template.this[0].instance_market_options).market_type == "spot" &&
+      aws_launch_template.this[0].instance_type == "t3.micro" &&
+      one(aws_launch_template.this[0].iam_instance_profile).name == "aiops-host-redis-replica" &&
+      one(aws_launch_template.this[0].metadata_options).http_tokens == "required" &&
+      one(aws_launch_template.this[0].block_device_mappings).device_name == "/dev/xvda" &&
+      one(one(aws_launch_template.this[0].block_device_mappings).ebs).volume_size == 20 &&
+      tobool(one(one(aws_launch_template.this[0].block_device_mappings).ebs).encrypted) &&
+      length(aws_launch_template.this[0].network_interfaces) == 1 &&
+      one(aws_launch_template.this[0].network_interfaces).device_index == 0 &&
+      !tobool(one(aws_launch_template.this[0].network_interfaces).delete_on_termination)
+    )
+    error_message = "The standby must run as a Spot instance with an encrypted root volume, IMDSv2 and a primary interface that outlives it."
+  }
+
+  assert {
+    condition = (
+      one(aws_launch_template.this[0].tag_specifications).resource_type == "instance" &&
+      one(aws_launch_template.this[0].tag_specifications).tags == tomap({
+        Project = "test", Name = "aiops-host-redis-replica", MetricsRole = "redis", MetricsTargets = "node:9100 redis:9121"
+      })
+    )
+    error_message = "The standby node must be tagged like any host, with the metrics role of its primary."
+  }
+
+  # 이름이 달라도 역할이 같은 수집기 하나만 본체 컨테이너를 따라 재시작한다.
+  assert {
+    condition = (
+      length(split("PartOf=", base64decode(aws_launch_template.this[0].user_data))) == 2 &&
+      strcontains(split("cat >/etc/systemd/system/aiops-redis-exporter.service", base64decode(aws_launch_template.this[0].user_data))[1], "PartOf=aiops-redis-replica.service\n") &&
+      strcontains(base64decode(aws_launch_template.this[0].user_data), "WantedBy=aiops-redis-replica.service\n")
+    )
+    error_message = "Only the exporter named like the metrics role may follow the standby container."
+  }
+
+  # terraform test는 상태의 노드 수를 밖에서 바꿀 수 없어 소스로 단언한다.
+  assert {
+    condition = (
+      length(aws_autoscaling_group.this) == 1 &&
+      can(regex("\\n\\s*ignore_changes\\s*=\\s*\\[desired_capacity\\]", file("../modules/container_host/main.tf"))) &&
+      can(regex("\\n\\s*ignore_changes\\s*=\\s*\\[image_id\\]", file("../modules/container_host/main.tf")))
+    )
+    error_message = "Terraform must not revert the node count adjusted outside Terraform or replace the node for a newer AMI."
+  }
+}
+
+# plan에서 미정인 ID와 버전을 고정해 모의 apply로 배선을 확인한다. 대기 노드에는 준비 게이트가 없어 local-exec가 실행되지 않는다.
+run "standby_wiring" {
+  command = apply
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    name    = "redis-replica"
+    standby = { availability_zone = "ap-northeast-2a", metrics_role = "redis" }
+  }
+
+  override_resource {
+    target = aws_network_interface.this
+    values = { id = "eni-0123456789abcdef0", private_ip = "10.42.32.50" }
+  }
+
+  override_resource {
+    target = aws_launch_template.this
+    values = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  assert {
+    condition = (
+      one(aws_launch_template.this[0].network_interfaces).network_interface_id == "eni-0123456789abcdef0" &&
+      one(aws_autoscaling_group.this[0].launch_template).id == "lt-0123456789abcdef0" &&
+      one(aws_autoscaling_group.this[0].launch_template).version == "7"
+    )
+    error_message = "The group must launch the latest numbered template version on the separate interface."
+  }
+
+  assert {
+    condition = (
+      output.stable_ip == "10.42.32.50" && output.private_ip == "10.42.32.50" &&
+      output.wiring.stable_address && output.wiring.instance_type == "t3.micro" && output.wiring.subnet_id == var.subnet_id &&
+      aws_network_interface.this[0].security_groups == toset([var.security_group_id])
+    )
+    error_message = "The standby must be reachable at the address of its interface in the supplied subnet and security group."
+  }
+}
+
+run "reject_standby_with_data_volume" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    standby     = { availability_zone = "ap-northeast-2a", metrics_role = "redis" }
+    data_volume = { size_gib = 30, availability_zone = "ap-northeast-2a", container_path = "/data/db" }
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "reject_standby_region_as_zone" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    standby = { availability_zone = "ap-northeast-2", metrics_role = "redis" }
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "reject_standby_without_metrics_role" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    standby = { availability_zone = "ap-northeast-2a", metrics_role = "" }
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "reject_standby_root_volume_below_image" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    standby = { availability_zone = "ap-northeast-2a", metrics_role = "redis", root_volume_size_gib = 7 }
+  }
+
+  expect_failures = [var.standby]
 }

@@ -133,6 +133,39 @@ variable "data_volume" {
   }
 }
 
+variable "standby" {
+  type = object({
+    availability_zone    = string
+    metrics_role         = string
+    root_volume_size_gib = optional(number)
+  })
+  description = "Run the host as a Spot node of an Auto Scaling group of 0 to 1 instances, starting at 0, behind a fixed private address instead of as one EC2 instance. availability_zone must be the zone of subnet_id, metrics_role is the role of the primary it backs. The node keeps no data. Null runs the single instance."
+  default     = null
+
+  validation {
+    condition     = var.standby == null || var.data_volume == null
+    error_message = "standby cannot be combined with data_volume, because the node is replaced freely and keeps no data."
+  }
+
+  validation {
+    condition     = var.standby == null ? true : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9][a-z]$", var.standby.availability_zone))
+    error_message = "standby.availability_zone must be an availability zone name such as ap-northeast-2a."
+  }
+
+  validation {
+    condition     = var.standby == null ? true : can(regex("^[a-z][a-z0-9-]{0,29}$", var.standby.metrics_role))
+    error_message = "standby.metrics_role must be lowercase letters, digits and hyphens, starting with a letter, at most 30 characters."
+  }
+
+  # AMI 스냅샷(8GiB)보다 작으면 계획은 통과하고 ASG가 노드를 띄울 때마다 실패한다.
+  validation {
+    condition = try(var.standby.root_volume_size_gib, null) == null ? true : (
+      var.standby.root_volume_size_gib >= 8 && floor(var.standby.root_volume_size_gib) == var.standby.root_volume_size_gib
+    )
+    error_message = "standby.root_volume_size_gib must be an integer of at least 8, the size of the AMI."
+  }
+}
+
 variable "stop_timeout" {
   type        = number
   description = "Seconds the container gets to stop before it is killed"
@@ -167,7 +200,7 @@ variable "exporters" {
     args    = optional(string, "")
     env     = optional(map(string), {})
   }))
-  description = "Metric exporters run beside the container, keyed by name. The one named like the host restarts with its container. options and args are written into the user data, so never put secrets there. env maps an exporter variable to the secret_env variable whose value it receives."
+  description = "Metric exporters run beside the container, keyed by name. The one named like the host, or like standby.metrics_role, restarts with its container. options and args are written into the user data, so never put secrets there. env maps an exporter variable to the secret_env variable whose value it receives."
   default     = {}
   nullable    = false
 
