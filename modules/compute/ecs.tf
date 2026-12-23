@@ -97,6 +97,7 @@ resource "aws_ecs_service" "app" {
     ignore_changes = [desired_count]
   }
 
+  # 서비스는 provider 이름만 참조하므로, 클러스터 연결보다 늦게 만들고 먼저 지우는 순서는 aws_ecs_cluster_capacity_providers.app 이 지킨다.
   depends_on = [
     aws_lb_listener.http, aws_lb_listener_rule.health, aws_lb_listener.https,
     aws_ecs_cluster_capacity_providers.app, aws_iam_role_policy.was_execution,

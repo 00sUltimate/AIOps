@@ -120,10 +120,15 @@ run "deploy_was_from_ecr" {
     app_image_tag                = "temporary-was-v1"
   }
 
-  # mock 기본값은 두 launch template 의 ID 가 같아, 뒤바뀐 연결을 잡으려면 한쪽을 다르게 준다.
+  # mock 기본값은 두 그룹의 ID · ARN 이 같아, 뒤바뀐 연결을 잡으려면 한쪽을 다르게 준다.
   override_resource {
     target = aws_launch_template.ecs_host["scale-out"]
     values = { id = "lt-0123456789abcdef1", latest_version = 1 }
+  }
+
+  override_resource {
+    target = aws_autoscaling_group.ecs["scale-out"]
+    values = { arn = "arn:aws:autoscaling:ap-northeast-2:123456789012:autoScalingGroup:01234567-89ab-cdef-0123-456789abcde0:autoScalingGroupName/aiops-ecs-scale-out" }
   }
 
   assert {
@@ -155,25 +160,33 @@ run "deploy_was_from_ecr" {
     condition = aws_launch_template.ecs_host["primary"].id != aws_launch_template.ecs_host["scale-out"].id && alltrue([for key, group in aws_autoscaling_group.ecs :
       one(group.launch_template).id == aws_launch_template.ecs_host[key].id &&
       group.wait_for_capacity_timeout == "0" &&
-      one(group.tag).key == "AmazonECSManaged" && one(group.tag).propagate_at_launch
+      one(group.tag).key == "AmazonECSManaged" && one(group.tag).value == "true" && one(group.tag).propagate_at_launch
     ])
     error_message = "Each group must use its own launch template, keep the tag ECS needs, and join its capacity provider without waiting for hosts."
   }
 
+  # 적지 않은 desired_capacity 는 계산값이라 mock 이 채우므로 소스로 단언한다.
+  assert {
+    condition     = length(aws_autoscaling_group.ecs) == 2 && !can(regex("\\n\\s*desired_capacity\\s*=", file("../modules/compute/workers.tf")))
+    error_message = "Terraform must not set the host count that ECS managed scaling adjusts."
+  }
+
   assert {
     condition = (
+      aws_autoscaling_group.ecs["primary"].arn != aws_autoscaling_group.ecs["scale-out"].arn &&
       { for key, provider in aws_ecs_capacity_provider.ecs : key => one(one(provider.auto_scaling_group_provider).managed_scaling).status } ==
       { primary = "DISABLED", scale-out = "ENABLED" } &&
       { for key, provider in aws_ecs_capacity_provider.ecs : key => one(provider.auto_scaling_group_provider).managed_termination_protection } ==
       { primary = "DISABLED", scale-out = "ENABLED" } &&
       alltrue([for key, provider in aws_ecs_capacity_provider.ecs :
         one(provider.auto_scaling_group_provider).managed_draining == "ENABLED" &&
+        one(one(provider.auto_scaling_group_provider).managed_scaling).instance_warmup_period == 300 &&
         one(provider.auto_scaling_group_provider).auto_scaling_group_arn == aws_autoscaling_group.ecs[key].arn
       ]) &&
       aws_ecs_cluster_capacity_providers.app[0].cluster_name == aws_ecs_cluster.app[0].name &&
       aws_ecs_cluster_capacity_providers.app[0].capacity_providers == toset(["aiops-was-primary", "aiops-was-scale-out"])
     )
-    error_message = "ECS must scale and protect only the scale-out group, drain both, and have both providers attached to the cluster."
+    error_message = "Each provider must use its own group; ECS must scale and protect only the scale-out group with a 300-second warmup, drain both, and have both providers attached to the cluster."
   }
 
   assert {

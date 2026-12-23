@@ -135,6 +135,8 @@ resource "aws_ecs_capacity_provider" "ecs" {
 
     managed_scaling {
       status = local.worker_groups[each.key].elastic ? "ENABLED" : "DISABLED"
+      # 생략하면 provider 가 0 을 보내 AWS 기본값 (300초) 이 적용되지 않는다.
+      instance_warmup_period = 300
     }
   }
 

@@ -213,7 +213,8 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 - **축소**: 태스크가 모두 빠진 `scale-out` 호스트만 ECS가 종료 보호를 풀고 내린다. 태스크가 없으면 0대로 돌아간다.
 - **스팟 회수**: AWS가 2분 전에 알리면 ECS [관리형 드레이닝](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/managed-instance-draining.html)이 호스트를 `DRAINING`으로 바꾸고 대체 태스크를 요청한다. 종료 보호는 회수를 막지 못한다. ALB 등록 해제 지연(기본 300초)이 2분보다 길어 오래 걸리는 요청은 끊길 수 있다. 대체 태스크도 `scale-out`에 배정되면 새 호스트가 뜰 때까지 처리량이 줄어든다.
 - **스팟 용량 부족**: Auto Scaling이 스팟 요청을 반복하고 태스크는 `PROVISIONING`에 머문다. 오래 자리를 얻지 못한 태스크는 중지되고 서비스가 새로 요청한다. 온디맨드로 대신 띄우지 않고, `scale-out` 몫의 태스크를 `primary`의 빈자리로 옮기지도 않는다. `primary`의 태스크는 계속 응답한다. ECS 서비스 이벤트와 `<name>-ecs-scale-out` 그룹의 활동 기록에서 원인을 확인한다.
-- **배포**: 새 태스크가 `scale-out`에 배정되면 배포도 스팟 호스트를 기다린다. 태스크가 1개일 때 새 태스크가 `primary`에 남는지는 실제 AWS에서 확인하지 않았다. 첫 릴리스 때 아래 명령으로 확인한다.
+- **배포**: 새 태스크가 `scale-out`에 배정되면 배포도 스팟 호스트를 기다린다. 태스크가 1개일 때 새 태스크가 `primary`에 남는지는 실제 AWS에서 확인하지 않았다. 첫 릴리스 때 [배포 후 확인](#배포-후-확인과-복구)의 태스크 조회 명령으로 확인한다. 유일한 태스크가 `<name>-was-scale-out`에 놓였으면 스팟 회수가 곧 서비스 중단이 될 수 있으므로 서비스를 재배포(`aws ecs update-service --force-new-deployment`)하고 다시 조회한다. 재배포가 태스크를 `primary`로 옮긴다는 보장은 없다.
+- **배치 비율 변경**: capacity provider strategy를 바꾸면 weight만 고쳐도 Terraform이 서비스를 지우고 다시 만든다. 그동안 WAS가 중단되고 태스크 수는 1로 돌아간다. 계획에 `aws_ecs_service.app`의 교체가 보이면 중단 시간을 잡고 적용한다.
 - **`primary` 호스트 장애**: Auto Scaling이 새 호스트를 띄울 때까지 그 태스크가 없다. 태스크가 1개뿐이면 서비스가 멈춘다.
 
 첫 적용이 서비스 안정화를 기다리다 실패하고 태스크가 `PROVISIONING`이면 `primary` 호스트가 capacity provider에 연결됐는지 본다. 연결 전에 클러스터에 등록된 호스트는 [연결되지 않을 수 있다](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/asg-capacity-providers.html).
@@ -223,6 +224,8 @@ aws ecs describe-container-instances --region ap-northeast-2 --cluster <name>-wa
 ```
 
 `capacityProviderName`이 비어 있으면 그 EC2를 종료한다. Auto Scaling이 새 호스트를 띄우고, 새 호스트는 연결된 상태로 등록된다. 이 복구 절차는 실제 AWS에서 검증하지 않았다.
+
+예전 구성(`launch_type = "EC2"`)으로 이미 떠 있는 환경에 적용하면 서비스가 교체되어 WAS가 중단된다. 먼저 등록된 호스트는 capacity provider에 제대로 연결되지 않을 수 있고, 기존 `scale-out` 온디맨드 호스트도 스팟으로 바뀌지 않고 남는다. [전체 삭제](#전체-삭제) 뒤 새로 적용하는 것을 권장한다(데이터 볼륨도 함께 지워지므로 그 절을 먼저 읽는다). 삭제할 수 없으면 적용 뒤 두 그룹의 기존 호스트를 교체한다. 이 전환은 실제 AWS에서 검증하지 않았다.
 
 배포 키에는 기존 ECS · Auto Scaling 권한에 더해 아래 액션이 필요하다. 정책 원본은 저장소 밖에 있으므로 적용 전에 AWS 관리자가 추가한다.
 
@@ -272,7 +275,7 @@ aws ecs describe-container-instances --region ap-northeast-2 --cluster <name>-wa
 
 Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크 수와 리비전이 기대값과 일치하는지 검사한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.
 
-이 검사는 태스크가 놓인 호스트 그룹과 가용 영역을 보지 않는다. 적용 뒤 아래 명령으로 태스크가 어느 capacity provider에 놓였는지 확인한다. `<name>`은 Terraform 변수 `name`의 값이다. 태스크가 1개면 `<name>-was-primary`여야 한다.
+이 검사는 태스크가 놓인 호스트 그룹과 가용 영역을 보지 않는다. 적용 뒤 아래 명령으로 태스크가 어느 capacity provider에 놓였는지 확인한다. `<name>`은 Terraform 변수 `name`의 값이다. 태스크가 1개면 `<name>-was-primary`에 놓이는 것을 의도했지만 실제 AWS에서 확인하지 않았다. `<name>-was-scale-out`이면 [WAS 호스트의 확장과 스팟](#was-호스트의-확장과-스팟)의 배포 항목을 따른다.
 
 ```bash
 aws ecs describe-tasks --region ap-northeast-2 --cluster <name>-was --tasks $(aws ecs list-tasks --region ap-northeast-2 --cluster <name>-was --service-name <name>-was --query 'taskArns[]' --output text) --query 'tasks[].[capacityProviderName,availabilityZone,lastStatus]' --output table
