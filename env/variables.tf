@@ -153,18 +153,23 @@ variable "nginx_boot_generation" {
 
 variable "data_replicas" {
   type        = set(string)
-  description = "Data tiers that get a standby replica node (0 to 1, starting at 0). postgres adds the Nginx read port 5433, the WAS DB_READ_URL and the core permission to scale that node. Needs storage_images and nginx_image_digest."
+  description = "Data tiers that get a standby replica node (0 to 1, starting at 0). Each tier adds its replication rule and the core permission to scale that node. postgres also adds the Nginx read port 5433 and the WAS DB_READ_URL, and needs storage_images and nginx_image_digest. redis needs redis_image_digest and serves no reads."
   default     = []
   nullable    = false
 
   validation {
-    condition     = length(setsubtract(var.data_replicas, ["postgres"])) == 0
-    error_message = "data_replicas only accepts postgres."
+    condition     = length(setsubtract(var.data_replicas, ["postgres", "redis"])) == 0
+    error_message = "data_replicas only accepts postgres and redis."
   }
 
   validation {
     condition     = !contains(var.data_replicas, "postgres") || (var.storage_images != null && var.nginx_image_digest != null)
     error_message = "The postgres replica needs both storage_images and nginx_image_digest, because it copies the primary and is read only through Nginx."
+  }
+
+  validation {
+    condition     = !contains(var.data_replicas, "redis") || var.redis_image_digest != null
+    error_message = "The redis replica needs redis_image_digest, because it runs the image of the primary and copies it."
   }
 }
 

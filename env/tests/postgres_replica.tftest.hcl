@@ -322,7 +322,7 @@ run "reject_unwired_replica" {
   command = plan
 
   variables {
-    data_replicas = ["postgres", "redis"]
+    data_replicas = ["postgres", "mongodb"]
   }
 
   expect_failures = [var.data_replicas]
