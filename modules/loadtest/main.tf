@@ -18,10 +18,28 @@ variable "subnet_id" {
   type = string
 }
 
+variable "ssh" {
+  type = object({
+    key_name    = string
+    source_cidr = string
+  })
+  default = null
+
+  validation {
+    condition = var.ssh == null ? true : try(
+      trimspace(var.ssh.key_name) != "" && var.ssh.key_name == trimspace(var.ssh.key_name) &&
+      can(cidrnetmask(var.ssh.source_cidr)) && endswith(var.ssh.source_cidr, "/32"),
+      false
+    )
+    error_message = "SSH requires an existing EC2 key pair name and one client IPv4 address in /32 notation."
+  }
+}
+
 locals {
   host = "${var.name}-loadtest-bastion"
   bootstrap = replace(templatefile("${path.module}/bootstrap.sh.tftpl", {
     health_script = file("${path.module}/health.js")
+    ssh_enabled   = var.ssh != null
   }), "\r\n", "\n")
 }
 
@@ -31,11 +49,19 @@ data "aws_ssm_parameter" "ami" {
 
 resource "aws_security_group" "host" {
   name_prefix = "${local.host}-"
-  description = "Outbound web traffic only for Session Manager, k6 installation and tests"
+  description = "Session Manager and load testing with optional single-client SSH"
   vpc_id      = var.vpc_id
-  # 세션은 SSM Agent가 발신 연결로 연다. 외부에서 추가된 인바운드 규칙도 허용하지 않는다.
-  ingress = []
-  tags    = merge(var.tags, { Name = local.host })
+  tags        = merge(var.tags, { Name = local.host })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ssh" {
+  count = var.ssh == null ? 0 : 1
+
+  security_group_id = aws_security_group.host.id
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_ipv4         = var.ssh.source_cidr
 }
 
 resource "aws_vpc_security_group_egress_rule" "web" {
@@ -87,6 +113,7 @@ resource "aws_instance" "host" {
   instance_type               = "t3.small"
   subnet_id                   = var.subnet_id
   associate_public_ip_address = true
+  key_name                    = var.ssh == null ? null : var.ssh.key_name
   vpc_security_group_ids      = [aws_security_group.host.id]
   iam_instance_profile        = aws_iam_instance_profile.host.name
   user_data                   = local.bootstrap
@@ -137,6 +164,7 @@ output "connection" {
     private_ip        = aws_instance.host.private_ip
     subnet_id         = aws_instance.host.subnet_id
     security_group_id = aws_security_group.host.id
+    ssh_target        = var.ssh == null ? null : "ec2-user@${aws_instance.host.public_ip}"
     session_url       = "https://${var.region}.console.aws.amazon.com/systems-manager/session-manager/${aws_instance.host.id}?region=${var.region}"
   }
   depends_on = [terraform_data.ready]

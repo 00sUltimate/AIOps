@@ -2,19 +2,27 @@
 
 기본값은 `loadtest_enabled = false`다. 사용할 때만 기존 배포 입력 `TFVARS_JSON`에 `"loadtest_enabled": true`를 추가한다. [기존 배포 절차](../../docs/deployment.md)에 따라 main에서 Reviewed infrastructure를 실행한다. 전체 plan에 다른 리소스 변경이 없는지 확인한 뒤 적용을 승인한다.
 
-기본 AZ의 퍼블릭 서브넷에 Amazon Linux 2023 기반 t3.small 한 대와 자동 할당 공인 IPv4, 암호화된 gp3 8 GiB, 전용 IAM 역할과 보안 그룹이 생긴다. SSH 키와 인바운드 규칙은 없다. 발신은 TCP 80과 443만 허용한다. 배포 계정은 `aiops-host-loadtest` 역할 관리와 PassRole, EC2 콘솔 출력 조회 권한이 필요하다.
+기본 AZ의 퍼블릭 서브넷에 Amazon Linux 2023 기반 t3.small 한 대와 자동 할당 공인 IPv4, 암호화된 gp3 8 GiB, 전용 IAM 역할과 보안 그룹이 생긴다. 발신은 TCP 80과 443만 허용한다. 배포 계정은 `aiops-host-loadtest` 역할 관리와 PassRole, EC2 콘솔 출력 조회 권한이 필요하다.
 
 첫 부팅에 [k6 v2.4.0](https://github.com/grafana/k6/releases/tag/v2.4.0) 압축 파일의 SHA-256을 확인하고 설치한다. SSM Agent 실행 상태, k6 버전 및 스크립트 구문 확인에 성공하면 콘솔에 `AIOPS-STORAGE loadtest READY`를 남긴다. 기존 준비 확인 스크립트가 이 표식을 기다린다. 실패할 경우 EC2 시스템 로그와 `/var/log/aiops-storage.log`를 확인한다.
 
-## 접속과 확인
+## SSH 배포 입력
 
-접속은 **Session Manager 전용**이다. 공인 IPv4는 인터넷 발신 경로 확인에 사용한다. 키 페어와 인바운드 포트는 필요 없다. 서버의 `READY` 표식은 로컬 설치 확인용이다. 실제 SSM 연결과 사용자 권한은 배포 후 별도로 확인한다.
+공인 IP로 직접 SSH 접속하려면 기존 `TFVARS_JSON`에 다음 두 항목을 추가한다. 프로젝트의 다른 설정은 유지한다. 예시는 실제 배포 리전에 이미 등록된 EC2 키 페어 이름과 접속자 네트워크에서 외부로 나갈 때 사용하는 공인 IPv4로 바꾼다. 개인 키는 PC에만 보관한다.
 
-### 콘솔에서 접속
+```json
+{
+  "loadtest_enabled": true,
+  "loadtest_ssh": {
+    "key_name": "example-bastion-key",
+    "source_cidr": "203.0.113.10/32"
+  }
+}
+```
 
-서울 리전의 EC2 인스턴스 목록에서 기본 이름 `aiops-loadtest-bastion`을 찾아 인스턴스 ID를 확인한 뒤 **연결 → Session Manager → 연결**을 선택한다. Terraform 출력의 `session_url`로도 접속할 수 있다. 콘솔을 이용하면 로컬 Terraform 상태 조회 권한이 필요 없다.
+지정한 IPv4 한 개에서 들어오는 TCP 22만 허용한다. 공용 NAT를 사용한다면 같은 출구 IP를 쓰는 다른 장치도 포트에 도달할 수 있다. 키 인증은 별도로 필요하다. `loadtest_ssh`를 생략하거나 null로 두면 SSH 규칙과 키 페어를 설정하지 않고 Session Manager로만 접속한다. SSH 설정을 추가하거나 제거할 때 또는 키 페어를 교체할 때는 인스턴스가 교체될 수 있으므로 기존 실험 결과를 먼저 보관한다.
 
-### PowerShell에서 대상과 세션 상태 확인
+## 배포 후 접속 확인
 
 기존 백엔드가 초기화된 저장소 루트에서 상태 조회 권한이 있는 계정으로 실행한다. 아래 명령은 마지막으로 저장된 상태를 읽는다. 인스턴스 교체나 재시작 이후에는 EC2 콘솔의 최신 값과 대조한다.
 
@@ -28,8 +36,24 @@ $bastion
 | --- | --- |
 | `instance_name`, `instance_id`, `region` | EC2 콘솔의 대상과 리전 일치 여부 |
 | `public_ip`, `private_ip`, `subnet_id` | 공인 주소 할당 및 퍼블릭 서브넷 배치 여부 |
-| `security_group_id` | 전용 보안 그룹의 인바운드 규칙 0개, 발신 TCP 80 및 443 |
+| `security_group_id` | SSH 사용 시 지정한 /32의 TCP 22만 수신, 발신 TCP 80 및 443 |
+| `ssh_target` | SSH 사용 시 `ec2-user@공인IPv4`, 비활성화 시 null |
 | `session_url` | 해당 인스턴스의 Session Manager 콘솔 링크 |
+
+### SSH 접속
+
+아래 키 경로는 실제 개인 키 파일 경로로 바꾼다. 처음 접속할 때는 [AWS SSH 접속 안내](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-linux-inst-ssh.html)에 따라 서버의 호스트 지문을 확인한다. Terraform 상태 조회 권한이 없다면 EC2 콘솔에서 대상 인스턴스의 공인 IPv4를 확인한다.
+
+```powershell
+if (!$bastion.ssh_target) { throw 'SSH 설정이 없습니다. loadtest_ssh 입력을 확인하세요.' }
+ssh -o IdentitiesOnly=yes -i "$HOME\.ssh\example-bastion-key.pem" $bastion.ssh_target
+```
+
+연결 시간이 초과되면 현재 접속자 공인 IP와 보안 그룹의 /32가 일치하는지 확인한다. 키 인증이 거부되면 해당 리전의 키 페어와 `ec2-user` 계정을 확인한다. 부팅 중 SSH를 활성화하면 `sshd`가 실행된 후에만 설치 확인을 진행한다. 서버의 `READY` 표식은 외부에서 로그인했다는 의미가 아니다.
+
+### Session Manager 접속
+
+서울 리전의 EC2 인스턴스 목록에서 기본 이름 `aiops-loadtest-bastion`을 찾아 인스턴스 ID를 확인한 뒤 **연결 → Session Manager → 연결**을 선택한다. Terraform 출력의 `session_url`로도 접속할 수 있다.
 
 AWS CLI 및 Session Manager 플러그인이 설치된 PC에서 프로젝트 프로필을 사용한다. 아래 상태 조회에는 `ssm:GetConnectionStatus`, 세션 시작에는 대상 인스턴스에 대한 `ssm:StartSession` 권한이 필요하다.
 
