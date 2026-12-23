@@ -50,13 +50,23 @@ resource "aws_ecs_service" "app" {
   name                              = "${var.name}-was"
   cluster                           = aws_ecs_cluster.app[0].arn
   task_definition                   = aws_ecs_task_definition.app[0].arn
-  launch_type                       = "EC2"
-  desired_count                     = 2
+  desired_count                     = 1
   health_check_grace_period_seconds = local.reviewed_was ? 180 : 60
   wait_for_steady_state             = true
 
-  # 한쪽 호스트가 늦게 등록되거나 교체되면 spread 만으로는 두 태스크가 한 AZ 에 남는다.
-  availability_zone_rebalancing = "ENABLED"
+  # AZ 마다 호스트 그룹이 하나라 재조정이 아래 그룹 배분과 부딪친다.
+  availability_zone_rebalancing = "DISABLED"
+
+  capacity_provider_strategy {
+    capacity_provider = aws_ecs_capacity_provider.ecs["primary"].name
+    base              = 1
+    weight            = 1
+  }
+
+  capacity_provider_strategy {
+    capacity_provider = aws_ecs_capacity_provider.ecs["scale-out"].name
+    weight            = 1000
+  }
 
   ordered_placement_strategy {
     type  = "spread"
@@ -89,6 +99,6 @@ resource "aws_ecs_service" "app" {
 
   depends_on = [
     aws_lb_listener.http, aws_lb_listener_rule.health, aws_lb_listener.https,
-    aws_autoscaling_group.ecs, aws_iam_role_policy.was_execution,
+    aws_ecs_cluster_capacity_providers.app, aws_iam_role_policy.was_execution,
   ]
 }

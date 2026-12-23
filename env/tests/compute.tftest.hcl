@@ -50,6 +50,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
   }
 
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:ap-northeast-2:123456789012:autoScalingGroup:01234567-89ab-cdef-0123-456789abcdef:autoScalingGroupName/aiops-ecs" }
+  }
+
   mock_resource "aws_lb" {
     defaults = {
       arn      = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:loadbalancer/app/aiops-was/0123456789abcdef"
@@ -116,28 +120,73 @@ run "deploy_was_from_ecr" {
     app_image_tag                = "temporary-was-v1"
   }
 
-  assert {
-    condition = (
-      aws_autoscaling_group.ecs["primary"].desired_capacity == 1 &&
-      aws_autoscaling_group.ecs["primary"].vpc_zone_identifier == toset([var.primary_app_subnet_id]) &&
-      aws_autoscaling_group.ecs["scale-out"].min_size == 1 &&
-      aws_autoscaling_group.ecs["scale-out"].desired_capacity == 1 &&
-      aws_autoscaling_group.ecs["scale-out"].vpc_zone_identifier == toset([var.scale_out_app_subnet_id]) &&
-      !one(aws_launch_template.ecs_host[0].network_interfaces).associate_public_ip_address &&
-      one(aws_launch_template.ecs_host[0].iam_instance_profile).name == var.app_instance_profile_name &&
-      aws_iam_role_policy_attachment.ecs_host[0].role == var.app_instance_role_name
-    )
-    error_message = "ECS workers must stay private, reuse the app instance profile, and launch one EC2 in each app subnet."
+  # mock 기본값은 두 launch template 의 ID 가 같아, 뒤바뀐 연결을 잡으려면 한쪽을 다르게 준다.
+  override_resource {
+    target = aws_launch_template.ecs_host["scale-out"]
+    values = { id = "lt-0123456789abcdef1", latest_version = 1 }
   }
 
   assert {
     condition = (
-      aws_ecs_service.app[0].desired_count == 2 &&
-      aws_ecs_service.app[0].availability_zone_rebalancing == "ENABLED" &&
+      aws_autoscaling_group.ecs["primary"].vpc_zone_identifier == toset([var.primary_app_subnet_id]) &&
+      aws_autoscaling_group.ecs["scale-out"].vpc_zone_identifier == toset([var.scale_out_app_subnet_id]) &&
+      alltrue([for host in aws_launch_template.ecs_host :
+        !one(host.network_interfaces).associate_public_ip_address &&
+        one(host.iam_instance_profile).name == var.app_instance_profile_name
+      ]) &&
+      aws_iam_role_policy_attachment.ecs_host[0].role == var.app_instance_role_name
+    )
+    error_message = "ECS workers must stay private, reuse the app instance profile, and use one app subnet per group."
+  }
+
+  assert {
+    condition = (
+      { for key, group in aws_autoscaling_group.ecs : key => "${group.min_size}-${group.max_size}" } ==
+      { primary = "1-1", scale-out = "0-3" } &&
+      { for key, group in aws_autoscaling_group.ecs : key => group.protect_from_scale_in } ==
+      { primary = false, scale-out = true } &&
+      { for key, host in aws_launch_template.ecs_host : key => join(",", host.instance_market_options[*].market_type) } ==
+      { primary = "", scale-out = "spot" }
+    )
+    error_message = "Only the scale-out group may use Spot, starting at zero and growing to three protected hosts; primary stays one On-Demand host."
+  }
+
+  assert {
+    condition = aws_launch_template.ecs_host["primary"].id != aws_launch_template.ecs_host["scale-out"].id && alltrue([for key, group in aws_autoscaling_group.ecs :
+      one(group.launch_template).id == aws_launch_template.ecs_host[key].id &&
+      group.wait_for_capacity_timeout == "0" &&
+      one(group.tag).key == "AmazonECSManaged" && one(group.tag).propagate_at_launch
+    ])
+    error_message = "Each group must use its own launch template, keep the tag ECS needs, and join its capacity provider without waiting for hosts."
+  }
+
+  assert {
+    condition = (
+      { for key, provider in aws_ecs_capacity_provider.ecs : key => one(one(provider.auto_scaling_group_provider).managed_scaling).status } ==
+      { primary = "DISABLED", scale-out = "ENABLED" } &&
+      { for key, provider in aws_ecs_capacity_provider.ecs : key => one(provider.auto_scaling_group_provider).managed_termination_protection } ==
+      { primary = "DISABLED", scale-out = "ENABLED" } &&
+      alltrue([for key, provider in aws_ecs_capacity_provider.ecs :
+        one(provider.auto_scaling_group_provider).managed_draining == "ENABLED" &&
+        one(provider.auto_scaling_group_provider).auto_scaling_group_arn == aws_autoscaling_group.ecs[key].arn
+      ]) &&
+      aws_ecs_cluster_capacity_providers.app[0].cluster_name == aws_ecs_cluster.app[0].name &&
+      aws_ecs_cluster_capacity_providers.app[0].capacity_providers == toset(["aiops-was-primary", "aiops-was-scale-out"])
+    )
+    error_message = "ECS must scale and protect only the scale-out group, drain both, and have both providers attached to the cluster."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.app[0].desired_count == 1 &&
+      aws_ecs_service.app[0].launch_type != "EC2" &&
+      aws_ecs_service.app[0].availability_zone_rebalancing == "DISABLED" &&
+      { for item in aws_ecs_service.app[0].capacity_provider_strategy : item.capacity_provider => "base ${coalesce(item.base, 0)} weight ${item.weight}" } ==
+      { aiops-was-primary = "base 1 weight 1", aiops-was-scale-out = "base 0 weight 1000" } &&
       one(aws_ecs_service.app[0].ordered_placement_strategy).type == "spread" &&
       one(aws_ecs_service.app[0].ordered_placement_strategy).field == "attribute:ecs.availability-zone"
     )
-    error_message = "The service must start two tasks and keep them spread across the two AZs."
+    error_message = "The service must start one task on the primary host and send the rest to the scale-out group."
   }
 
   # terraform test 는 상태의 desired_count 만 밖에서 바꿀 수 없어 (설정값이라 override 불가) 소스로 단언한다.
