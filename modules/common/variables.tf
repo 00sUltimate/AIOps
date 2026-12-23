@@ -43,7 +43,7 @@ variable "nginx_enabled" {
 
 variable "mongodb_enabled" {
   type        = bool
-  description = "Create the MongoDB security group and its web egress. Only the monitoring host (exporter ports) and the core (27017) may connect to it."
+  description = "Create the MongoDB security group and its web egress. Only the monitoring host (exporter ports), the core (27017) and, with was_log_store_enabled, Nginx (27017) may connect to it."
   default     = false
   nullable    = false
 }
@@ -72,6 +72,13 @@ variable "data_replicas" {
     condition     = length(setsubtract(var.data_replicas, ["postgres", "redis", "mongodb"])) == 0
     error_message = "data_replicas only accepts postgres, redis and mongodb."
   }
+}
+
+variable "was_log_store_enabled" {
+  type        = bool
+  description = "Create the app-to-Nginx and Nginx-to-MongoDB 27017 rules for the WAS logs. The app never reaches MongoDB directly."
+  default     = false
+  nullable    = false
 }
 
 variable "core_enabled" {

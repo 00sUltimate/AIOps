@@ -93,6 +93,7 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | PgBouncer → PostgreSQL | `5432` |
 | WAS → Redis (`redis_image_digest` 지정 시) | `6379` |
 | WAS → Nginx (`data_replicas`에 `postgres` 지정 시, 복제본 읽기) | `5433` |
+| WAS → Nginx → MongoDB (`was_log_store_enabled = true`일 때, 앱 로그 적재) | `27017` |
 | PostgreSQL → PostgreSQL (`data_replicas`에 `postgres` 지정 시, 복제) | `5432` |
 | Redis → Redis (`data_replicas`에 `redis` 지정 시, 복제) | `6379` |
 | MongoDB → MongoDB (`data_replicas`에 `mongodb` 지정 시, 복제 · 멤버 목록 변경) | `27017` |
@@ -111,9 +112,9 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 
 `nginx_image_digest`를 지정하면 `WAS → Nginx`와 `Nginx → PgBouncer · PostgreSQL · Redis`가 같은 포트(`6432` · `5432` · `6379`)로 추가된다. WAS에서 세 호스트로 직접 가는 규칙은 `nginx_exclusive = true`일 때 없어진다. [Nginx 절](#nginx-데이터-계층의-유일한-입구) 참고.
 
-`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기고, 모니터링을 켰을 때 모니터링 EC2에서 오는 지표 포트와 코어를 켰을 때 코어 EC2에서 오는 `27017`만 받는다. `data_replicas`에 `mongodb`를 넣으면 MongoDB 보안 그룹끼리의 `27017`도 열린다.
+`mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기고, 모니터링을 켰을 때 모니터링 EC2에서 오는 지표 포트와 코어를 켰을 때 코어 EC2에서 오는 `27017`만 받는다. `was_log_store_enabled = true`면 Nginx에서 오는 `27017`도 받으며, WAS에서 직접 가는 규칙은 없다. `data_replicas`에 `mongodb`를 넣으면 MongoDB 보안 그룹끼리의 `27017`도 열린다.
 
-`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결, 위 Nginx의 세 연결, 복제본을 켰을 때의 PostgreSQL · Redis · MongoDB 복제 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
+`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결, 위 Nginx의 세 연결과 로그 적재를 켰을 때의 MongoDB 연결, 복제본을 켰을 때의 PostgreSQL · Redis · MongoDB 복제 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
 `terraform -chdir=env output common`으로 보안 그룹 ID와 앱 EC2에 붙일 Instance Profile 이름을 확인할 수 있다. 이 프로필에 연결된 역할은 앱 EC2의 SSM Agent에 Systems Manager 관리 권한을 제공한다. 실제 Session Manager 접속에는 SSM Agent, AWS의 Systems Manager 엔드포인트까지 나가는 HTTPS 경로, 팀원의 세션 시작 권한이 필요하다. data private의 관리 접속은 데이터 계층을 구현할 때 정한다.
 
@@ -237,6 +238,7 @@ nginx_boot_generation = 0
 | `5432` | PostgreSQL | `DB_DIRECT_URL` |
 | `6379` | Redis | `REDIS_HOST` · `REDIS_PORT` |
 | `5433` (`data_replicas`에 `postgres` 지정 시) | PostgreSQL 복제본, 연결되지 않으면 PgBouncer | `DB_READ_URL` |
+| `27017` (`was_log_store_enabled = true`일 때) | MongoDB | 아직 없음 |
 
 - **보안 그룹**: Nginx는 WAS에서 오는 위 표의 포트와, 모니터링을 켰을 때 모니터링 EC2에서 오는 `9100` · `9113`만 받는다. 이미지의 상태 포트 `8081`은 호스트에서 수신하지만 여는 규칙이 없어 밖에서 닿지 않는다. WAS에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙은 `nginx_exclusive = true`로 따로 적용할 때 없어진다.
 - **준비 확인**: 위 표의 포트를 수신하는지만 본다. DB가 잠깐 내려가 있어도 Nginx는 뜨지만, 업스트림 주소나 보안 그룹이 틀려도 `READY`가 된다. DB 경로의 오류는 WAS 태스크가 안정되지 않는 것으로 드러난다. Redis 경로의 오류는 드러나지 않는다. 앱이 Redis 실패를 무시하고 DB로 조회하므로 `/healthz`는 200이다. 그래서 전환 때 앱 로그로 따로 확인한다.
@@ -276,9 +278,10 @@ mongodb_boot_generation      = 0
 ```
 
 - **계정**: `data_secret_name` 시크릿(기본 `aiops/data`)의 `MONGO_*` 키에서 관리자 · 모니터 · 코어 계정과 keyFile을 읽는다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝나고, 사유는 부팅 로그에 키 이름으로 남는다. 코어 계정은 `aiops` DB에만 읽기 · 쓰기 권한을 가진다. 접속 주소는 `mongodb://<코어 계정>@<사설 주소>:27017/aiops`다.
-- **비밀번호 교체**: 모니터 · 코어 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다. 모니터 비밀번호를 시크릿에서 바꾸고 `mongodb_boot_generation`을 올리기 전에 MongoDB 컨테이너가 다시 시작되면(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 수집기만 새 값을 받아 인증이 깨지고 그때부터 MongoDB 지표가 끊긴다.
-- **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 두 계정을 맞춰야 준비된 것으로 본다.
-- **보안 그룹**: 부팅용 80 · 443 egress를 열고, 모니터링을 켜면 모니터링 EC2에서 오는 지표 포트(9100 · 9216)를, 코어를 켜면 코어 EC2에서 오는 27017을 받는다. `data_replicas`에 `mongodb`를 넣으면 `mongodb` 보안 그룹끼리의 27017 ingress · egress가 더 생긴다.
+- **앱 로그 적재**: `was_log_store_enabled = true`면 `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD` 키도 읽어 `aiops.app_logs`에 넣기만 하는 계정과 크기 상한이 있는 컬렉션을 만든다. 상한은 `was_log_store_capped_bytes`(기본 5GiB)이고 넘으면 오래된 로그부터 지워진다. `nginx_image_digest`와 `mongodb_image_digest`가 모두 있어야 하며 아니면 plan이 실패한다. 켜는 순서와 중단 구간은 [배포 문서](docs/deployment.md#앱-로그-적재-경로).
+- **비밀번호 교체**: 모니터 · 코어 · 로그 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다. 모니터 비밀번호를 시크릿에서 바꾸고 `mongodb_boot_generation`을 올리기 전에 MongoDB 컨테이너가 다시 시작되면(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 수집기만 새 값을 받아 인증이 깨지고 그때부터 MongoDB 지표가 끊긴다.
+- **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 관리자 외의 계정(로그 적재를 켰으면 로그 컬렉션도)을 맞춰야 준비된 것으로 본다.
+- **보안 그룹**: 부팅용 80 · 443 egress를 열고, 모니터링을 켜면 모니터링 EC2에서 오는 지표 포트(9100 · 9216)를, 코어를 켜면 코어 EC2에서 오는 27017을, 로그 적재를 켜면 Nginx에서 오는 27017을 받는다. `data_replicas`에 `mongodb`를 넣으면 `mongodb` 보안 그룹끼리의 27017 ingress · egress가 더 생긴다.
 - **데이터와 주소**: 데이터는 별도 암호화 EBS 볼륨에 저장하고 사설 IP는 별도 네트워크 인터페이스에 고정한다. 둘 다 EC2가 교체돼도 남으므로 replica set이 같은 데이터와 멤버 주소로 다시 PRIMARY가 된다. 교체되는 동안에는 MongoDB가 중단된다.
 - **한계**: replica set은 등록된 멤버 주소로만 뜬다. `mongodb_image_digest`를 null로 되돌리면 볼륨과 인터페이스가 삭제되고 마지막 스냅샷만 남는다. 다시 켜면 빈 볼륨과 새 주소로 시작한다. 스냅샷을 복원하면 옛 주소가 등록돼 있어 멤버 주소를 직접 고쳐야 하고, 서브넷 변경으로 인터페이스가 교체될 때도 같다.
 - **선행 조건**: `tripadvisor/mongodb` 이미지 게시, 시크릿의 `MONGO_*` 키, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#mongodb-선행-조건).
@@ -348,7 +351,7 @@ host_exporter_images = {
 
 PR 생성·업데이트 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
-`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, PostgreSQL replica, Redis replica, MongoDB, MongoDB replica, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
+`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, PostgreSQL replica, Redis replica, MongoDB, MongoDB replica, WAS log store, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive
