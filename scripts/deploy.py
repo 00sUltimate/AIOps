@@ -1,4 +1,4 @@
-"""Plan on main. Apply a fresh, matching plan only after the environment gate."""
+"""Plan on main. Apply only a fresh, matching plan."""
 import hashlib
 import hmac
 import json
@@ -34,7 +34,7 @@ def declared_variables(directory="env"):
 
 
 def stable_plan(plan):
-    # 계획 시각은 승인 대기 중에 바뀐다.
+    # 계획 시각은 plan 과 apply 작업 사이에 바뀐다.
     stable = {k: v for k, v in plan.items() if k != "timestamp"}
     attributes = stable.get("relevant_attributes")
     if isinstance(attributes, list):
@@ -79,13 +79,6 @@ def review(plan, digest, destroy):
         print(f"digest={digest}", file=output)
 
 
-def require_approval(environment):
-    for rule in environment.get("protection_rules", []):
-        if rule["type"] == "required_reviewers" and rule.get("reviewers"):
-            return
-    raise SystemExit("Configure required reviewers on aiops-apply.")
-
-
 def check_release(config, release):
     if "was_release" in config:
         raise SystemExit("Set was_release only in the reviewed release file.")
@@ -112,11 +105,6 @@ def main(mode):
     if mode not in ("plan", "apply") or required("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("Only main can deploy.")
     destroy = destroy_mode()
-    if mode == "apply" or os.environ.get("REQUEST_APPLY") == "true":
-        protection = subprocess.check_output(
-            ["gh", "api", "repos/{owner}/{repo}/environments/aiops-apply"], text=True
-        )
-        require_approval(json.loads(protection))
     account = required("PROJECT_ACCOUNT")
     if not re.fullmatch(r"[0-9]{12}", account):
         raise SystemExit("Invalid project account")

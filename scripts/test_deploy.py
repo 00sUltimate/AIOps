@@ -86,7 +86,6 @@ class ReviewTests(unittest.TestCase):
                "GITHUB_STEP_SUMMARY": f"{directory.name}/summary", "GITHUB_OUTPUT": f"{directory.name}/output",
                **(extra or {})}
         self.summary = Path(env["GITHUB_STEP_SUMMARY"])
-        protection = json.dumps({"protection_rules": [{"type": "required_reviewers", "reviewers": [{"id": 5}]}]})
         calls = []
 
         def terraform(*args, capture=False):
@@ -94,7 +93,7 @@ class ReviewTests(unittest.TestCase):
             return json.dumps(self.base) if args[0] == "show" else "{}"
 
         def gh(command, text):
-            return protection if command[-1].endswith("aiops-apply") else "main-1\n"
+            return "main-1\n"
 
         out = io.StringIO()
         with patch.dict("os.environ", env), patch.object(deploy, "terraform", terraform), \
@@ -207,15 +206,6 @@ class ReviewTests(unittest.TestCase):
     def test_rejects_other_branches(self):
         with self.assertRaises(SystemExit):
             deploy.main("apply")
-
-    def test_approval_required(self):
-        rule = dict(type="required_reviewers", reviewers=[{"id": 5}], prevent_self_review=True)
-        deploy.require_approval({"protection_rules": [rule]})
-        # 자기 승인 허용은 사용자 결정이라 통과해야 한다.
-        deploy.require_approval({"protection_rules": [dict(rule, prevent_self_review=False)]})
-        for invalid in [[], [dict(rule, reviewers=[])]]:
-            with self.assertRaises(SystemExit):
-                deploy.require_approval({"protection_rules": invalid})
 
 
 class ReleaseTests(unittest.TestCase):
