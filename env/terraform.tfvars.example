@@ -115,6 +115,10 @@ core_llm = null
 # 부팅이 실패했거나 시크릿 값을 바꿨으면 값을 1 올려 다시 적용한다. 코어 EC2만 교체되고 사설 IP는 유지된다.
 core_boot_generation = 0
 
+# grafana · prometheus · core.jihodoo.shop 을 공개 ALB 에 연다. core_image_digest 와 검토된 WAS 릴리스(HTTPS)가 필요하다.
+# Prometheus 는 로그인이 없어 누구나 전체 지표와 내부 주소를 본다. 켜고 끌 때 모니터링 EC2가 교체된다. docs/was-monitoring.md 참고.
+public_consoles_enabled = false
+
 # 단일 AZ Redis 모의 환경. AMI 및 시크릿 준비 절차는 modules/redis_ha/README.md 참고.
 redis_ha = null
 

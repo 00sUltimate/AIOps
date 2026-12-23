@@ -81,6 +81,13 @@ variable "was_log_store_enabled" {
   nullable    = false
 }
 
+variable "public_consoles_enabled" {
+  type        = bool
+  description = "Open the ALB to Grafana 3000 and Prometheus 9090 on the monitoring host and to the core 8080. Needs monitoring_enabled and core_enabled."
+  default     = false
+  nullable    = false
+}
+
 variable "core_enabled" {
   type        = bool
   description = "Create the core security group, its web egress and its connections with the monitoring host and MongoDB"

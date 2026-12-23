@@ -106,6 +106,8 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | 모니터링 → 코어 (`core_image_digest` 지정 시, 아래 세 행도 같다) | `8080` |
 | 코어 → 모니터링 (Prometheus) | `9090` |
 | 코어 → MongoDB | `27017` |
+| ALB → 모니터링 (`public_consoles_enabled = true`일 때, 아래 행도 같다) | `3000`, `9090` |
+| ALB → 코어 | `8080` |
 | 코어 → 외부 웹 (NAT 경유, 부팅 · AWS API · LLM) | `80`, `443` |
 | WAS → 외부 웹 | `80`, `443` |
 | PgBouncer · PostgreSQL → 외부 웹 (NAT 경유, 부팅 때 패키지 · 이미지 · AWS API) | `80`, `443` |
@@ -312,7 +314,7 @@ core_boot_generation = 0
 
 - **모드**: 기본값 `DRY_RUN`은 판단만 기록한다. `AUTO`는 WAS 서비스와 복제본 노드 수를 실제로 조정하고 `OFF`는 알림을 무시한다.
 - **조치 권한**: 이름이 정해진 WAS 서비스의 조회 · 태스크 수 조정, 그 서비스의 오토 스케일링 대상 갱신(최대치 조정용), 그 클러스터의 태스크 중지, 오토 스케일링 대상과 대상 그룹 상태 조회뿐이다. `data_replicas`를 지정하면 그 복제본 그룹의 원하는 수 변경과 Auto Scaling 그룹 조회가 더해진다. EC2 재부팅 권한은 없다.
-- **접속**: 모니터링 EC2에서 오는 `8080`만 받는다. 콘솔을 밖에 열지 않는다.
+- **접속**: 모니터링 EC2에서 오는 `8080`만 받는다. `public_consoles_enabled = true`일 때만 ALB에서 오는 `8080`도 받고, 콘솔을 `https://core.jihodoo.shop`(GET만)으로 연다. [운영 화면 공개](docs/was-monitoring.md#운영-화면-공개).
 - **켜기 · 확인 · 비밀값 교체**: [코어](docs/core.md). 이미지 · 시크릿 · 권한은 [배포 문서](docs/deployment.md#코어-선행-조건).
 
 배포 후 `terraform -chdir=env output core`로 사설 주소와 포트를 확인할 수 있다.

@@ -9,7 +9,7 @@
 | 코어 → MongoDB | 27017 | 이벤트 · 판단 기록 |
 | 코어 → 외부 (NAT) | 80 · 443 | 부팅, AWS API, LLM 게이트웨이 |
 
-들어오는 규칙은 첫 행 하나뿐이다. 데이터는 모두 MongoDB에 있어 EC2가 교체돼도 남는다.
+들어오는 규칙은 첫 행 하나뿐이다. [`public_consoles_enabled`](was-monitoring.md#운영-화면-공개)를 켜면 ALB에서 오는 8080이 더해지고, 콘솔과 조회 API가 `https://core.jihodoo.shop`에 GET만 열린다(계정 `admin` 로그인). 데이터는 모두 MongoDB에 있어 EC2가 교체돼도 남는다.
 
 ## 켜기
 
