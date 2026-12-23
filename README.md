@@ -211,7 +211,7 @@ redis_boot_generation = 0
 ```
 
 - **비밀번호**: Redis EC2는 `data_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
-- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 모니터링을 켜면 모니터링 EC2에서 오는 `9100` · `9121`도 받는다. 밖으로는 부팅용 80 · 443 egress만 연다.
+- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 모니터링을 켜면 모니터링 EC2에서 오는 `9100` · `9121`도 받는다. 밖으로는 부팅용 80 · 443 egress만 연다. `data_replicas`에 `redis`를 넣으면 `redis` 보안 그룹끼리의 6379 ingress · egress가 더 생긴다.
 - **준비 확인**: 컨테이너 안에서 비밀번호로 인증한 `redis-cli ping`이 `PONG`을 돌려줘야 준비된 것으로 본다. WAS 작업 정의는 이 게이트 뒤에 만들어진다.
 - **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다. 교체되는 동안(옛 EC2 삭제 → 새 EC2 준비 → WAS 작업 정의 갱신) WAS는 사라진 주소를 가리켜 캐시 조회가 실패하고 DB로 조회한다.
 - **선행 조건**: `tripadvisor/redis` 이미지 게시, 두 시크릿의 `REDIS_PASSWORD`, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#redis-선행-조건).
@@ -333,7 +333,7 @@ host_exporter_images = {
 
 PR 생성·업데이트 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
-`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, PostgreSQL replica, MongoDB, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
+`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, PostgreSQL replica, Redis replica, MongoDB, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive

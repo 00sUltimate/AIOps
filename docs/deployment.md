@@ -171,10 +171,14 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 운영할 때 알아 둘 것은 다음과 같다.
 
-- **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 복제가 됐다는 뜻이 아니다. `host_exporter_images`의 `redis`를 켜고 primary의 `redis_connected_slaves`가 1인지 확인한다(지표는 실제 배포에서 확인하지 않았다).
+- **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 복제가 됐다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. `host_exporter_images`의 `redis`를 켜고 Prometheus에서 복제본의 `redis_master_link_up`이 1인지로 확인한다. primary의 `redis_connected_slaves`만으로는 부족하다. 동기화를 기다리는 복제본(`slave_state="wait_bgsave"`)도 센다. 보조로 primary의 `redis_connected_slave_offset_bytes`에 `slave_state="online"` 라벨을 가진 계열이 있는지 본다(두 확인 모두 실제 배포에서 해 보지 않았다).
 - **축소**: 코어는 1대를 0대로 줄이지 않는다. 필요 없어지면 위 명령을 `--desired-capacity 0`으로 실행한다.
+- **다시 띄우기(1 → 0 → 1)**: 부팅에 실패한 노드는 자동으로 교체되지 않는다. 0으로 내려 노드가 종료된 것을 확인한 뒤 1로 올린다.
+- **스팟**: 노드는 스팟이라 회수되거나 용량이 없으면 0대가 될 수 있다. 앱은 primary만 쓰므로 영향이 없다.
 - **primary 교체**: primary의 주소가 바뀌면 launch template 새 버전이 만들어지고 instance refresh가 떠 있는 노드를 교체한다. `host_exporter_images`의 `node` · `redis`를 바꿔도 같다.
-- **비밀번호 교체**: 두 호스트는 컨테이너를 시작할 때 `REDIS_PASSWORD`를 읽는다. 값을 바꾼 뒤 primary만 새 값으로 다시 뜨면 떠 있는 복제본은 인증에 실패하므로, primary에 반영한 다음 0으로 내려 종료를 확인하고 1로 올린다.
+- **비밀번호 교체**: `aiops/data`(`data_secret_name`)와 `aiops/was`(`was_secret_name`)의 `REDIS_PASSWORD`를 같은 값으로 바꾼다. Redis 두 호스트는 컨테이너를 시작할 때, WAS는 태스크를 시작할 때 읽는다. WAS 쪽을 빠뜨리면 앱은 오류 없이 DB 조회로 넘어가 알아채기 어렵다.
+  - primary에 Terraform으로 반영하려면 `redis_boot_generation`을 1 올려 적용한다. primary의 주소가 바뀌어 instance refresh가 떠 있는 복제본도 교체하므로 수동 0 → 1은 필요 없고, WAS 태스크도 새 주소를 받으며 교체된다.
+  - 주소가 그대로인 컨테이너 재시작으로 primary에 반영됐으면 떠 있는 복제본은 인증에 실패한다. 0으로 내려 종료를 확인하고 1로 올린 뒤, WAS 태스크도 교체한다.
 - **끄기**: `data_replicas`에서 `redis`를 빼고 적용하면 코어 EC2가 다시 교체된다. `redis_image_digest`를 null로 바꾸기 전에, 또는 같은 적용에서 빼야 한다.
 
 배포 키는 [PostgreSQL 복제본](#postgresql-복제본) 끝에 적은 범위와 같다.

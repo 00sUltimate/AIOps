@@ -297,6 +297,50 @@ run "core_scales_each_replica" {
   }
 }
 
+run "core_scales_the_redis_replica_alone" {
+  command = plan
+
+  variables {
+    mongodb_image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    observability_images = {
+      prometheus   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      alertmanager = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      grafana      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+    core_image_digest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  }
+
+  override_module {
+    target  = module.mongodb
+    outputs = { private_ip = "10.42.32.50", data_volume_id = "vol-0123456789abcdef0" }
+  }
+
+  override_module {
+    target  = module.observability
+    outputs = { private_ip = "10.42.16.20", instance_id = "i-0123456789abcdef0", alertmanager_enabled = true }
+  }
+
+  assert {
+    condition = (
+      { for key, value in module.core[0].wiring.environment : key => value if strcontains(key, "ASG") } == {
+        AIOPS_ASG_NAMES      = "aiops-host-redis-replica"
+        AIOPS_REDIS_ASG_NAME = "aiops-host-redis-replica"
+      }
+    )
+    error_message = "With only a Redis replica the core must still receive its group."
+  }
+
+  assert {
+    condition = (
+      flatten([
+        for statement in jsondecode(aws_iam_role_policy.core_actions[0].policy).Statement : statement.Resource
+        if statement.Action == "autoscaling:SetDesiredCapacity"
+      ]) == ["arn:aws:autoscaling:ap-northeast-2:123456789012:autoScalingGroup:*:autoScalingGroupName/aiops-host-redis-replica"]
+    )
+    error_message = "With only a Redis replica the core may only scale the Redis replica group."
+  }
+}
+
 run "reject_replica_without_redis" {
   command = plan
 
