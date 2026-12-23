@@ -1,11 +1,11 @@
 # 모니터링 호스트
 
-기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 DockerSource의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 이미지를 ECR에서 다이제스트로 받아 실행한다. 수집 설정 · 알림 규칙 · 대시보드는 이미지 안에 있으므로 바꾸려면 DockerSource에서 고쳐 새 다이제스트를 넣는다. EC2는 공인 IP가 없고, 인바운드는 [코어](core.md)를 켰을 때 코어에서 오는 `9090`만 받는다. 앱 서브넷의 NAT를 거쳐 80 · 443으로 나가고, VPC 안에서는 아래 수집 포트와 코어의 `8080`으로만 나간다.
+기본 AZ의 App private 서브넷에 있는 EC2 한 대(`t3.small`)가 DockerSource의 `tripadvisor/prometheus` · `tripadvisor/alertmanager` · `tripadvisor/grafana` 이미지를 ECR에서 다이제스트로 받아 실행한다. 수집 설정 · 알림 규칙 · 대시보드는 이미지 안에 있으므로 바꾸려면 DockerSource에서 고쳐 새 다이제스트를 넣는다. EC2는 공인 IP가 없고, 인바운드는 [코어](core.md)를 켰을 때 코어에서 오는 `9090`만 받는다([운영 화면 공개](#운영-화면-공개)를 켜면 ALB에서 오는 `3000` · `9090`이 더해진다). 앱 서브넷의 NAT를 거쳐 80 · 443으로 나가고, VPC 안에서는 아래 수집 포트와 코어의 `8080`으로만 나간다.
 
 | 컨테이너 | EC2에서 여는 주소 | 메모리 상한 | 데이터 |
 | --- | --- | --- | --- |
-| Prometheus | `9090` (모든 인터페이스, 보안 그룹은 코어에만 연다) | 640 MiB | `/srv/monitoring/prometheus`, 최대 15일 또는 8GB |
-| Grafana | `127.0.0.1:3000` | 640 MiB | `/srv/monitoring/grafana` |
+| Prometheus | `9090` (모든 인터페이스, 보안 그룹은 코어에만 열고 운영 화면을 공개하면 ALB에도 연다) | 640 MiB | `/srv/monitoring/prometheus`, 최대 15일 또는 8GB |
+| Grafana | `127.0.0.1:3000` (운영 화면을 공개하면 모든 인터페이스의 `3000`) | 640 MiB | `/srv/monitoring/grafana` |
 | Alertmanager | `127.0.0.1:9093` | 128 MiB | `/srv/monitoring/alertmanager` |
 
 ## 수집 대상 탐색
@@ -63,6 +63,22 @@ aws ssm start-session --region ap-northeast-2 --target $monitoring.instance_id -
 ```
 
 Prometheus(`9090`)와 Alertmanager(`9093`)도 두 포트 번호만 바꿔 같은 방법으로 연다.
+
+## 운영 화면 공개
+
+`public_consoles_enabled = true`(기본값 false)면 기존 공개 ALB가 아래 주소를 연다. `core_image_digest`와 `was_release`가 있어야 하고 `was_https_enabled`가 false가 아니어야 한다.
+
+| 주소 | 대상 | 로그인 |
+| --- | --- | --- |
+| `https://grafana.jihodoo.shop` | 모니터링 EC2의 3000 | Grafana 계정 `admin` |
+| `https://prometheus.jihodoo.shop` | 모니터링 EC2의 9090 | **없음** |
+| `https://core.jihodoo.shop` | 코어 EC2의 8080, GET만 | 코어 콘솔 계정 `admin` |
+
+- **Prometheus는 로그인이 없다.** 인터넷의 누구나 전체 지표와 수집 대상의 내부 IP 목록을 볼 수 있다. 보호 없이 공개하기로 한 결정이며, 접근을 막으려면 값을 false로 되돌린다.
+- 켜거나 끌 때 **모니터링 EC2가 교체되어** 지표 기록과 Grafana의 로컬 설정 · 암호가 새로 시작한다. 켠 뒤 위 [접속과 확인](#접속과-확인)의 방법으로 새 암호를 확인한다.
+- `core.jihodoo.shop`의 GET이 아닌 요청은 ALB의 기본 동작에 따라 WAS로 간다. 코어에는 닿지 않는다.
+- HTTP(80) 요청은 같은 호스트의 HTTPS로 보낸다. 인증서는 `*.jihodoo.shop`을 덮는 기존 것을 쓴다.
+- 배포 키 권한은 [배포 문서](deployment.md#운영-화면-공개-선행-조건)를 본다.
 
 ## 부팅 실패와 교체
 

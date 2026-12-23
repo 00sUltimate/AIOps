@@ -42,6 +42,12 @@ locals {
     nginx_to_mongodb     = { source = "nginx", destination = "mongodb", port = 27017 }
   }
 
+  console_connections = {
+    alb_to_grafana    = { source = "alb", destination = "monitoring", port = 3000 }
+    alb_to_prometheus = { source = "alb", destination = "monitoring", port = 9090 }
+    alb_to_core       = { source = "alb", destination = "core", port = 8080 }
+  }
+
   # 각 연결은 출발지 egress와 목적지 ingress에 같은 포트를 적용한다.
   all_connections = merge(local.scrape_connections, {
     # Alertmanager 웹훅. 콘솔도 같은 포트지만 다른 곳에는 열지 않는다.
@@ -116,7 +122,7 @@ locals {
       destination = "redis"
       port        = 6379
     }
-  }, var.was_log_store_enabled ? local.log_store_connections : {}, [for tier, connections in local.replica_connections : connections if contains(var.data_replicas, tier)]...)
+  }, var.was_log_store_enabled ? local.log_store_connections : {}, var.public_consoles_enabled ? local.console_connections : {}, [for tier, connections in local.replica_connections : connections if contains(var.data_replicas, tier)]...)
   # nginx_exclusive면 앱에서 나가는 내부 연결은 Nginx로 가는 것만 남긴다.
   internal_connections = {
     for name, connection in local.all_connections : name => connection

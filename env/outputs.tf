@@ -71,6 +71,11 @@ output "core" {
   value       = length(module.core) == 0 ? null : { host = module.core[0].private_ip, port = 8080 }
 }
 
+output "consoles" {
+  description = "Public host names of the operator consoles, null while public_consoles_enabled is false"
+  value       = var.public_consoles_enabled ? module.compute.console_hosts : null
+}
+
 output "web" {
   description = "CloudFront distribution serving the web bundle, null while disabled"
   value = {

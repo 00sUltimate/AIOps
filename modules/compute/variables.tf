@@ -175,3 +175,16 @@ variable "monitoring_security_group_ids" {
   default     = []
   nullable    = false
 }
+
+variable "consoles" {
+  type = map(object({
+    ip          = string
+    port        = number
+    health_path = string
+    priority    = number
+    methods     = optional(list(string), [])
+  }))
+  description = "Operator consoles published on the ALB, keyed by subdomain. Empty methods allows every method. Needs was_https_enabled."
+  default     = {}
+  nullable    = false
+}

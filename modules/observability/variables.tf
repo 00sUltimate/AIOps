@@ -63,6 +63,12 @@ variable "alertmanager_webhook_secret" {
   default     = null
 }
 
+variable "grafana_root_url" {
+  type        = string
+  description = "Public URL of Grafana behind the ALB. Publishes port 3000 on every interface instead of loopback. Null keeps loopback only."
+  default     = null
+}
+
 variable "cadvisor" {
   type = map(object({
     image   = string

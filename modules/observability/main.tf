@@ -12,14 +12,19 @@ locals {
         # 파일 단위 마운트는 rename 으로 교체한 대상 파일을 따라가지 못한다.
         "--mount type=bind,src=/etc/monitoring/targets,dst=/etc/prometheus/targets,readonly",
       ])
-      grafana = join(" ", [
-        "--publish 127.0.0.1:3000:3000 --memory 640m",
+      grafana = join(" ", concat([
+        "--publish ${var.grafana_root_url == null ? "127.0.0.1:" : ""}3000:3000 --memory 640m",
         "--tmpfs /tmp",
         "--mount type=bind,src=/srv/monitoring/grafana,dst=/var/lib/grafana",
         "--mount type=bind,src=/opt/aiops-monitoring/grafana-admin-password,dst=/run/secrets/grafana-admin-password,readonly",
         "--env GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password",
         "--env GF_ANALYTICS_REPORTING_ENABLED=false",
-      ])
+        ], var.grafana_root_url == null ? [] : [
+        "--env GF_SERVER_ROOT_URL=${var.grafana_root_url}",
+        "--env GF_SECURITY_COOKIE_SECURE=true",
+        # 공개하면 /metrics 가 로그인 없이 보인다.
+        "--env GF_METRICS_ENABLED=false",
+      ]))
     },
     local.alertmanager_enabled ? {
       alertmanager = join(" ", [

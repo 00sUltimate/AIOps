@@ -493,6 +493,18 @@ variable "core_llm" {
   }
 }
 
+variable "public_consoles_enabled" {
+  type        = bool
+  description = "Publish grafana, prometheus and core subdomains of jihodoo.shop through the public ALB. Prometheus has no login, so anyone can read every metric and the internal addresses. Changing it replaces the monitoring host and its local metrics and Grafana password."
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.public_consoles_enabled || (var.core_image_digest != null && var.was_release != null && coalesce(var.was_https_enabled, true))
+    error_message = "public_consoles_enabled needs core_image_digest and was_release, with was_https_enabled not false, because the consoles share the HTTPS listener of the WAS."
+  }
+}
+
 variable "core_boot_generation" {
   type        = number
   description = "Raise to replace the core host after a failed boot or to apply changed secret values. The private address is kept."

@@ -25,7 +25,7 @@ AIOps/
 │   ├── bootstrap.md               # bootstrap 워크플로 설정·실행·복구 절차
 │   ├── core.md                    # 코어 켜기·확인·비밀값 교체 절차
 │   ├── deployment.md              # AWS 인증, 배포 승인, 복구 운영 절차
-│   └── was-monitoring.md          # 모니터링 호스트 켜기 및 SSM 접속 절차
+│   └── was-monitoring.md          # 모니터링 호스트 켜기, SSM 접속, 운영 화면 공개
 ├── env/                          # 실제 인프라 배포의 루트 모듈
 │   ├── .terraform.lock.hcl        # AWS Provider 선택 버전·체크섬 기록
 │   ├── was-release.auto.tfvars.json # 검토한 WAS 태그와 다이제스트
@@ -48,6 +48,7 @@ AIOps/
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   │   ├── observability.tftest.hcl # 모니터링 호스트의 이미지·권한·게시 주소 테스트
 │   │   ├── postgres_replica.tftest.hcl # 복제본 대기 노드·읽기 경로·코어 조정 권한 테스트
+│   │   ├── public_consoles.tftest.hcl # 운영 화면 공개의 규칙·연결·Grafana 게시·켜짐 조건 테스트
 │   │   ├── redis_replica.tftest.hcl   # Redis 복제본 대기 노드·코어 조정 권한 테스트
 │   │   ├── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
 │   │   └── web.tftest.hcl          # 웹 CloudFront 켜짐 조건·/api/* 전달 테스트
@@ -64,6 +65,7 @@ AIOps/
 │   │   └── versions.tf
 │   ├── compute/                   # ECR·ECS on EC2·ALB
 │   │   ├── alb.tf
+│   │   ├── consoles.tf        # 운영 화면의 ALB 대상 그룹·호스트 규칙·DNS (선택)
 │   │   ├── ecs.tf
 │   │   ├── main.tf
 │   │   ├── outputs.tf

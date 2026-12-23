@@ -64,3 +64,8 @@ output "target_group_arn" {
   description = "ALB target group of the WAS, available before the ECS service is stable. Null while the runtime is disabled."
   value       = one(aws_lb_target_group.app[*].arn)
 }
+
+output "console_hosts" {
+  description = "Public host names of the operator consoles, empty while none is published"
+  value       = [for record in aws_route53_record.console : record.name]
+}

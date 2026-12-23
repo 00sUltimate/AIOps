@@ -47,6 +47,14 @@ locals {
       args    = "--port=9101 --docker_only=true --store_container_labels=false --enable_metrics=cpu,memory"
     }
   }
+  # 키가 jihodoo.shop 의 하위 도메인이다. 코어는 부팅 실패가 ALB 를 막지 않게 준비를 기다리지 않는 주소를 쓴다.
+  public_consoles = {
+    for name, console in {
+      grafana    = { ip = module.observability.private_ip, port = 3000, health_path = "/api/health", priority = 100, methods = [] }
+      prometheus = { ip = module.observability.private_ip, port = 9090, health_path = "/-/healthy", priority = 110, methods = [] }
+      core       = { ip = one(module.core[*].stable_ip), port = 8080, health_path = "/actuator/health", priority = 120, methods = ["GET"] }
+    } : name => console if var.public_consoles_enabled
+  }
   host_exporters = {
     for host in ["redis", "nginx", "mongodb"] : host => merge({
       for name, exporter in local.host_exporter_catalog :
@@ -93,6 +101,7 @@ module "compute" {
   cadvisor                     = local.cadvisor
   # 조건은 module.common의 monitoring_enabled와 같다.
   monitoring_security_group_ids = var.observability_images == null ? [] : [module.common.security_group_ids.monitoring]
+  consoles                      = local.public_consoles
 }
 
 module "web" {
@@ -243,6 +252,7 @@ module "observability" {
   alertmanager_webhook_url    = local.alertmanager_webhook.url
   alertmanager_webhook_secret = local.alertmanager_webhook.secret
   cadvisor                    = local.cadvisor
+  grafana_root_url            = var.public_consoles_enabled ? "https://grafana.jihodoo.shop/" : null
 }
 
 moved {
@@ -275,4 +285,6 @@ module "common" {
   nginx_exclusive       = var.nginx_exclusive
   data_replicas         = var.data_replicas
   was_log_store_enabled = var.was_log_store_enabled
+
+  public_consoles_enabled = var.public_consoles_enabled
 }

@@ -100,6 +100,13 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 
 - 배포 키: `tripadvisor/infcore`의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, `aiops/core`의 `secretsmanager:DescribeSecret`. 코어 EC2 역할(`aiops-host-core`)의 `iam:PassRole`과 인라인 정책 관리, 네트워크 인터페이스, 준비 게이트의 `ec2:GetConsoleOutput`은 Redis · MongoDB 때의 범위에 든다.
 
+### 운영 화면 공개 선행 조건
+
+`public_consoles_enabled`를 켜기 전에 아래를 확인한다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다. 주소와 주의점은 [운영 화면 공개](was-monitoring.md#운영-화면-공개)에 있다. 실제 AWS에서는 아직 확인하지 않았다.
+
+- 배포 키: ECS 서비스와 달리 Terraform이 대상을 직접 등록하므로 `elasticloadbalancing:RegisterTargets` · `DeregisterTargets` · `DescribeTargetHealth`가 필요하다. Route 53 변경 권한을 레코드 이름으로 좁혔다면 `grafana` · `prometheus` · `core.jihodoo.shop`을 더한다.
+- 세 이름의 레코드가 이미 있으면 덮어쓰지 않고 실패한다.
+
 ### Nginx 전환
 
 `nginx_image_digest`를 지정하면 WAS의 DB · Redis 경로가 Nginx 한 대로 바뀐다. 정책 원본은 저장소 밖에 있으므로 AWS 관리자가 추가한다.
