@@ -94,7 +94,7 @@ resource "aws_ecs_service" "app" {
   tags = var.tags
 
   lifecycle {
-    # 생성 뒤의 태스크 수는 코어가 조정한다.
+    # 생성 뒤의 태스크 수는 아래 오토 스케일링이 조정한다.
     ignore_changes = [desired_count]
   }
 
@@ -103,4 +103,48 @@ resource "aws_ecs_service" "app" {
     aws_lb_listener.http, aws_lb_listener_rule.health, aws_lb_listener.https,
     aws_ecs_cluster_capacity_providers.app, aws_iam_role_policy.was_execution,
   ]
+}
+
+resource "aws_appautoscaling_target" "was" {
+  count = local.deploy_app ? 1 : 0
+
+  service_namespace  = "ecs"
+  resource_id        = "service/${aws_ecs_cluster.app[0].name}/${aws_ecs_service.app[0].name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  min_capacity       = 1
+  max_capacity       = 4
+  tags               = var.tags
+
+  lifecycle {
+    # 생성 뒤의 최대치는 코어가 올린다.
+    ignore_changes = [max_capacity]
+    # 서비스가 교체되면 AWS의 대상은 사라지는데 이름은 그대로라 계획에 변경이 나오지 않는다. 태스크 정의 갱신에는 교체되지 않게 id만 본다.
+    replace_triggered_by = [aws_ecs_service.app[0].id]
+  }
+}
+
+resource "aws_appautoscaling_policy" "was_cpu" {
+  count = local.deploy_app ? 1 : 0
+
+  name               = "${var.name}-was-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.was[0].service_namespace
+  resource_id        = aws_appautoscaling_target.was[0].resource_id
+  scalable_dimension = aws_appautoscaling_target.was[0].scalable_dimension
+
+  target_tracking_scaling_policy_configuration {
+    target_value = 60
+    # 생략하면 provider 가 0 을 보내 AWS 기본값 (300초) 이 적용되지 않는다.
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 300
+
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
+
+  lifecycle {
+    # 대상을 지우면 AWS가 정책도 함께 지운다.
+    replace_triggered_by = [aws_appautoscaling_target.was[0].arn]
+  }
 }

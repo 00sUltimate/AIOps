@@ -38,6 +38,7 @@ module "core" {
     module.compute.was_service == null ? {} : {
       AIOPS_ECS_CLUSTER      = module.compute.was_service.cluster
       AIOPS_ECS_SERVICE      = module.compute.was_service.service
+      AIOPS_ECS_MAX_COUNT    = tostring(module.compute.was_max_count)
       AIOPS_TARGET_GROUP_ARN = module.compute.target_group_arn
     },
     length(local.data_replica_asg_names) == 0 ? {} : { AIOPS_ASG_NAMES = join(",", values(local.data_replica_asg_names)) },
@@ -75,6 +76,7 @@ resource "aws_iam_role_policy" "core_actions" {
       # DescribeTargetHealth 는 리소스 수준 제한을 지원하지 않는다.
       [{ Effect = "Allow", Action = "elasticloadbalancing:DescribeTargetHealth", Resource = "*" }],
       flatten([for was in module.compute.was_service[*] : [
+        # 코어가 UpdateService 를 직접 부르지는 않지만, AWS 문서가 ECS 대상을 등록하는 쪽에 두 권한을 모두 요구한다.
         {
           Effect   = "Allow"
           Action   = ["ecs:DescribeServices", "ecs:UpdateService"]
@@ -109,5 +111,21 @@ resource "aws_iam_role_policy" "core_actions" {
         },
       ] if length(names) > 0]),
     )
+  })
+}
+
+# 대상의 ARN은 WAS 서비스가 안정된 뒤에 정해진다. core_actions 에 합치면 나머지 조치 권한까지 그때를 기다리고 첫 계획에서 내용이 보이지 않는다.
+resource "aws_iam_role_policy" "core_scaling" {
+  count = var.core_image_digest == null ? 0 : length(module.compute.was_service[*])
+
+  name = "core-scaling"
+  role = module.core[0].role_name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      # DescribeScalableTargets 는 리소스 수준 제한을 지원하지 않는다.
+      { Effect = "Allow", Action = "application-autoscaling:DescribeScalableTargets", Resource = "*" },
+      { Effect = "Allow", Action = "application-autoscaling:RegisterScalableTarget", Resource = module.compute.was_scalable_target_arn },
+    ]
   })
 }

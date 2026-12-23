@@ -281,8 +281,8 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 
 - 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 배포 키에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 또 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
 - 최초 기동은 `primary` 호스트 그룹의 온디맨드 EC2 한 대에서 태스크 1개를 실행한다. `scale-out` 그룹은 0대로 시작한다. 평시에는 호스트, 태스크, 가용 영역이 모두 하나라 이중화가 없다. 태스크의 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 승인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
-- 태스크 수 1은 서비스를 만들 때만 적용되고 이후 값은 Terraform이 무시한다. 승인을 기다리는 동안 태스크 수나 `scale-out` 호스트 수가 바뀌면 계획 지문이 달라져 적용이 멈출 수 있다. 그때는 계획부터 다시 실행한다.
-- 호스트(`t3.small`) 한 대에는 태스크가 최대 2개 들어간다(ENI 3개 중 1개는 호스트용). 첫 태스크는 `primary`, 나머지는 거의 모두 `scale-out`에 배정되므로 원하는 수는 6개까지만 올린다. `scale-out` 최대 3대의 6자리 중 하나를 배포용으로 비워 두는 값이다. 그 이상이 필요하면 `modules/compute/workers.tf`의 호스트 최대 대수를 먼저 고쳐 수동 계획으로 적용한다. 콘솔에서 바꾼 최소 · 최대 대수는 다음 적용이 되돌린다.
+- 태스크 수 1은 서비스를 만들 때만 적용되고 이후 값은 Terraform이 무시한다. 오토 스케일링의 최대치 4도 처음 만들 때만 적용되고, 코어가 올린 값을 Terraform이 되돌리지 않는다. 승인을 기다리는 동안 태스크 수 · 최대치나 `scale-out` 호스트 수가 바뀌면 계획 지문이 달라져 적용이 멈출 수 있다. 그때는 계획부터 다시 실행한다.
+- 호스트(`t3.small`) 한 대에는 태스크가 최대 2개 들어간다(ENI 3개 중 1개는 호스트용). 첫 태스크는 `primary`, 나머지는 거의 모두 `scale-out`에 배정되므로 오토 스케일링의 최대치는 6까지만 올린다. `scale-out` 최대 3대의 6자리 중 하나를 배포용으로 비워 두는 값이고, 코어에는 이 대수에서 계산한 `AIOPS_ECS_MAX_COUNT`로 전달된다. 그 이상이 필요하면 `modules/compute/workers.tf`의 호스트 최대 대수를 먼저 고쳐 수동 계획으로 적용한다. 콘솔에서 바꾼 최소 · 최대 대수는 다음 적용이 되돌린다.
 - 빈자리가 적으면 배포가 새 태스크를 조금씩만 띄운다. 옛 태스크의 등록 해제 지연(따로 설정하지 않아 기본 300초)과 새 호스트의 기동을 거듭 기다리므로, 릴리스가 Terraform의 서비스 업데이트 대기 한도(기본 20분)를 넘어 실패로 끝날 수 있다(실측 아님). 이때도 ECS의 배포 자체는 계속 진행된다.
 - 기동 실패 시 ECS 서비스 이벤트와 CloudWatch Logs의 `/ecs/<name>-was`를 확인한다. 로그 보관 기간은 7일이다. 실제 데이터와 토큰은 공유하지 않는다.
 
@@ -295,12 +295,19 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 | `primary` | 온디맨드 | 1대 고정 | base 1, weight 1 | 없음 |
 | `scale-out` | 스팟 | 0~3대 | weight 1000 | ECS 관리형 스케일링 |
 
-- **확장**: 서비스의 원하는 태스크 수가 늘어 `scale-out`에 자리가 없으면 태스크가 `PROVISIONING`으로 기다리고, ECS가 호스트를 늘린 뒤 배치한다. 0대에서 시작할 때는 [한 번에 2대](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cluster-auto-scaling.html)를 띄우며 수 분이 걸린다. 태스크 수를 부하에 맞춰 스스로 바꾸는 설정은 아직 없다.
+- **확장**: 서비스의 원하는 태스크 수가 늘어 `scale-out`에 자리가 없으면 태스크가 `PROVISIONING`으로 기다리고, ECS가 호스트를 늘린 뒤 배치한다. 0대에서 시작할 때는 [한 번에 2대](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cluster-auto-scaling.html)를 띄우며 수 분이 걸린다.
+- **태스크 수**: Application Auto Scaling이 서비스의 평균 CPU 사용률 60%를 목표로 1~4개 사이에서 바꾼다. [배포 중에는 늘리기만 하고 줄이지 않는다](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-targettracking.html). 최대치에 닿은 채 부하가 이어지면 코어가 최대치를 6까지 올린다. 콘솔에서 직접 바꾼 태스크 수는 오토 스케일링이 다시 바꿀 수 있고, `TargetTracking-`으로 시작하는 CloudWatch 알람은 AWS가 관리하므로 고치거나 지우지 않는다.
+- **최대치 되돌리기**: 코어는 최대치를 내리지 않고 Terraform은 변경을 무시하므로, 올라간 최대치는 운영자가 내린다. 실행 중인 태스크가 4개보다 많으면 4개로 줄어든다.
+
+  ```bash
+  aws application-autoscaling register-scalable-target --region ap-northeast-2 --service-namespace ecs --resource-id service/<name>-was/<name>-was --scalable-dimension ecs:service:DesiredCount --max-capacity 4
+  ```
+
 - **축소**: 태스크가 모두 빠진 `scale-out` 호스트만 ECS가 종료 보호를 풀고 내린다. 태스크가 없으면 0대로 돌아간다.
 - **스팟 회수**: AWS가 2분 전에 알리면 ECS [관리형 드레이닝](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/managed-instance-draining.html)이 호스트를 `DRAINING`으로 바꾸고 대체 태스크를 요청한다. 종료 보호는 회수를 막지 못한다. ALB 등록 해제 지연(기본 300초)이 2분보다 길어 오래 걸리는 요청은 끊길 수 있다. 대체 태스크도 `scale-out`에 배정되면 새 호스트가 뜰 때까지 처리량이 줄어든다.
 - **스팟 용량 부족**: Auto Scaling이 스팟 요청을 반복하고 태스크는 `PROVISIONING`에 머문다. 오래 자리를 얻지 못한 태스크는 중지되고 서비스가 새로 요청한다. 온디맨드로 대신 띄우지 않고, `scale-out` 몫의 태스크를 `primary`의 빈자리로 옮기지도 않는다. `primary`의 태스크는 계속 응답한다. ECS 서비스 이벤트와 `<name>-ecs-scale-out` 그룹의 활동 기록에서 원인을 확인한다.
 - **배포**: 새 태스크가 `scale-out`에 배정되면 배포도 스팟 호스트를 기다린다. 태스크가 1개일 때 새 태스크가 `primary`에 남는지는 실제 AWS에서 확인하지 않았다. 첫 릴리스 때 [배포 후 확인](#배포-후-확인과-복구)의 태스크 조회 명령으로 확인한다. 유일한 태스크가 `<name>-was-scale-out`에 놓였으면 스팟 회수가 곧 서비스 중단이 될 수 있으므로 서비스를 재배포(`aws ecs update-service --force-new-deployment`)하고 다시 조회한다. 재배포가 태스크를 `primary`로 옮긴다는 보장은 없다.
-- **배치 비율 변경**: capacity provider strategy를 바꾸면 weight만 고쳐도 Terraform이 서비스를 지우고 다시 만든다. 그동안 WAS가 중단되고 태스크 수는 1로 돌아간다. 계획에 `aws_ecs_service.app`의 교체가 보이면 중단 시간을 잡고 적용한다.
+- **배치 비율 변경**: capacity provider strategy를 바꾸면 weight만 고쳐도 Terraform이 서비스를 지우고 다시 만든다. 그동안 WAS가 중단되고 태스크 수는 1로 돌아간다. 서비스가 교체되면 오토 스케일링 대상과 정책도 함께 다시 만들어져 최대치는 4로 돌아가고, 코어의 최대치 권한은 새 대상에 맞춰 갱신된다. 계획에 `aws_ecs_service.app`의 교체가 보이면 중단 시간을 잡고 적용한다.
 - **`primary` 호스트 장애**: Auto Scaling이 새 호스트를 띄울 때까지 그 태스크가 없다. 태스크가 1개뿐이면 서비스가 멈춘다.
 
 첫 적용이 서비스 안정화를 기다리다 실패하고 태스크가 `PROVISIONING`이면 `primary` 호스트가 capacity provider에 연결됐는지 본다. 연결 전에 클러스터에 등록된 호스트는 [연결되지 않을 수 있다](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/asg-capacity-providers.html).
@@ -315,10 +322,13 @@ aws ecs describe-container-instances --region ap-northeast-2 --cluster <name>-wa
 
 배포 키에는 기존 ECS · Auto Scaling 권한에 더해 아래 액션이 필요하다. 정책 원본은 저장소 밖에 있으므로 적용 전에 AWS 관리자가 추가한다.
 
-- 조회(plan): `ecs:DescribeCapacityProviders`
+- 조회(plan): `ecs:DescribeCapacityProviders`, `application-autoscaling:DescribeScalableTargets`, `application-autoscaling:DescribeScalingPolicies`, `application-autoscaling:ListTagsForResource`
 - 적용(apply): `ecs:CreateCapacityProvider`, `ecs:UpdateCapacityProvider`, `ecs:DeleteCapacityProvider`, `ecs:PutClusterCapacityProviders`, `ecs:TagResource`, `ecs:UntagResource`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags`, `autoscaling:SetInstanceProtection`(그룹 삭제 때 종료 보호 해제)
+- 적용(apply), WAS 태스크의 오토 스케일링: `application-autoscaling:RegisterScalableTarget`, `application-autoscaling:DeregisterScalableTarget`, `application-autoscaling:PutScalingPolicy`, `application-autoscaling:DeleteScalingPolicy`, `application-autoscaling:TagResource`, `application-autoscaling:UntagResource`, 그리고 정책이 만드는 [CloudWatch 알람](https://docs.aws.amazon.com/autoscaling/application/userguide/security_iam_id-based-policy-examples.html)의 `cloudwatch:DescribeAlarms`, `cloudwatch:PutMetricAlarm`, `cloudwatch:DeleteAlarms`
 
-스팟 요청에는 서비스 연결 역할 `AWSServiceRoleForEC2Spot`이 필요하다. 계정에 없으면 [Auto Scaling의 서비스 연결 역할](https://docs.aws.amazon.com/autoscaling/ec2/userguide/autoscaling-service-linked-role.html)이 만들므로 배포 키에 `iam:CreateServiceLinkedRole`을 더하지 않는다.
+스팟 요청에는 서비스 연결 역할 `AWSServiceRoleForEC2Spot`이 필요하다. 계정에 없으면 [Auto Scaling의 서비스 연결 역할](https://docs.aws.amazon.com/autoscaling/ec2/userguide/autoscaling-service-linked-role.html)이 만들므로 이 역할을 위해 배포 키에 `iam:CreateServiceLinkedRole`을 더하지 않는다.
+
+태스크의 오토 스케일링에는 서비스 연결 역할 `AWSServiceRoleForApplicationAutoScaling_ECSService`가 필요하다. 계정에 없으면 대상을 처음 등록할 때 AWS가 만들며, 이때는 [등록하는 쪽에 `iam:CreateServiceLinkedRole`이 있어야 한다](https://docs.aws.amazon.com/autoscaling/application/userguide/application-auto-scaling-service-linked-roles.html). AWS 관리자가 `aws iam create-service-linked-role --aws-service-name ecs.application-autoscaling.amazonaws.com`으로 미리 만들거나, 배포 키에 이 액션을 `iam:AWSServiceName`이 `ecs.application-autoscaling.amazonaws.com`인 조건으로 허용한다.
 
 ### 2단계 · jihodoo.shop HTTPS 전환
 

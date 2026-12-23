@@ -32,7 +32,7 @@ run "core_disabled_without_digest" {
 
   assert {
     condition = (
-      length(module.core) == 0 && length(aws_iam_role_policy.core_actions) == 0 && output.core == null &&
+      length(module.core) == 0 && length(aws_iam_role_policy.core_actions) == 0 && length(aws_iam_role_policy.core_scaling) == 0 && output.core == null &&
       !contains(keys(output.common.security_group_ids), "core") &&
       length([for name in module.common.internal_connections : name if strcontains(name, "core")]) == 0 &&
       !output.observability.alertmanager_enabled
@@ -150,8 +150,10 @@ run "core_host_wiring" {
   override_module {
     target = module.compute
     outputs = {
-      was_service      = { cluster = "aiops-was", service = "aiops-was" }
-      target_group_arn = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:targetgroup/was-example/0123456789abcdef"
+      was_service             = { cluster = "aiops-was", service = "aiops-was" }
+      was_max_count           = 6
+      was_scalable_target_arn = "arn:aws:application-autoscaling:ap-northeast-2:123456789012:scalable-target/0ec51234567890abcdef1234567890abcdef"
+      target_group_arn        = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:targetgroup/was-example/0123456789abcdef"
     }
   }
 
@@ -179,6 +181,7 @@ run "core_host_wiring" {
         AIOPS_MONGODB_URI      = "mongodb://$${MONGO_CORE_USER}:$${MONGO_CORE_PASSWORD}@10.42.32.50:27017/aiops"
         AIOPS_ECS_CLUSTER      = "aiops-was"
         AIOPS_ECS_SERVICE      = "aiops-was"
+        AIOPS_ECS_MAX_COUNT    = "6"
         AIOPS_TARGET_GROUP_ARN = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:targetgroup/was-example/0123456789abcdef"
       }) &&
       module.core[0].wiring.secret_name == "aiops/core-test" &&
@@ -190,6 +193,47 @@ run "core_host_wiring" {
       })
     )
     error_message = "By default the core must only record decisions, reach Prometheus and MongoDB by address, know the WAS service and need no LLM key."
+  }
+
+  # 문장을 통째로 비교해 액션이나 리소스가 넓어지면 실패하게 한다.
+  assert {
+    condition = (
+      aws_iam_role_policy.core_scaling[0].role == "aiops-host-core" &&
+      [for statement in jsondecode(aws_iam_role_policy.core_scaling[0].policy).Statement : jsonencode(statement)] == [
+        jsonencode({ Effect = "Allow", Action = "application-autoscaling:DescribeScalableTargets", Resource = "*" }),
+        jsonencode({
+          Effect   = "Allow"
+          Action   = "application-autoscaling:RegisterScalableTarget"
+          Resource = "arn:aws:application-autoscaling:ap-northeast-2:123456789012:scalable-target/0ec51234567890abcdef1234567890abcdef"
+        }),
+      ]
+    )
+    error_message = "The core may read scalable targets but register only the target of the WAS service."
+  }
+}
+
+# 위 run 은 compute 의 출력을 바꿔치기하므로, 실제 모듈이 주는 이름과 상한을 따로 본다.
+run "core_task_limit_from_compute" {
+  command = plan
+
+  override_module {
+    target  = module.mongodb
+    outputs = { private_ip = "10.42.32.50", data_volume_id = "vol-0123456789abcdef0" }
+  }
+
+  override_module {
+    target  = module.observability
+    outputs = { private_ip = "10.42.16.20", instance_id = "i-0123456789abcdef0", alertmanager_enabled = true }
+  }
+
+  assert {
+    condition = (
+      module.core[0].wiring.environment["AIOPS_ECS_MAX_COUNT"] == "6" &&
+      module.core[0].wiring.environment["AIOPS_ECS_CLUSTER"] == "aiops-was" &&
+      module.core[0].wiring.environment["AIOPS_ECS_SERVICE"] == "aiops-was" &&
+      length(aws_iam_role_policy.core_scaling) == 1
+    )
+    error_message = "The core must get the six-task limit, the plain cluster and service names and the scaling permission."
   }
 }
 
@@ -242,7 +286,8 @@ run "core_without_was" {
 
   assert {
     condition = (
-      length(setintersection(keys(module.core[0].wiring.environment), ["AIOPS_ECS_CLUSTER", "AIOPS_ECS_SERVICE", "AIOPS_TARGET_GROUP_ARN"])) == 0 &&
+      length(setintersection(keys(module.core[0].wiring.environment), ["AIOPS_ECS_CLUSTER", "AIOPS_ECS_SERVICE", "AIOPS_ECS_MAX_COUNT", "AIOPS_TARGET_GROUP_ARN"])) == 0 &&
+      length(aws_iam_role_policy.core_scaling) == 0 &&
       flatten([for statement in jsondecode(aws_iam_role_policy.core_actions[0].policy).Statement : statement.Action]) == ["elasticloadbalancing:DescribeTargetHealth"]
     )
     error_message = "Without a WAS the core must get no ECS target and no ECS permission."
