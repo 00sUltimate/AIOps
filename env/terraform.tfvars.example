@@ -4,6 +4,9 @@ region         = "ap-northeast-2"
 name           = "aiops"
 
 network_vpc_cidr = "10.42.0.0/16"
+# 부하 테스트 기간에만 활성화한다. EC2, 공인 IPv4와 EBS 비용이 발생한다.
+loadtest_enabled = false
+
 # 고정할 경우 배포 리전의 AZ ID 두 개를 지정한다.
 # network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
 

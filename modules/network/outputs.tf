@@ -28,6 +28,13 @@ output "data_subnet_ids" {
   value       = { for zone_id, subnet in aws_subnet.data : zone_id => subnet.id }
 }
 
+output "primary_public_subnet_id" {
+  description = "Primary public subnet once its Internet gateway route is ready for host bootstrap"
+  value       = aws_subnet.public[local.primary_zone_id].id
+
+  depends_on = [aws_route.public_default, aws_route_table_association.public]
+}
+
 output "primary" {
   description = "Availability Zone and subnets for baseline workloads"
   value = {

@@ -35,6 +35,7 @@ run "network_with_shared_nat" {
     condition = (
       output.primary.availability_zone_id == "apne2-az1" &&
       output.primary.public_subnet_id == aws_subnet.public["apne2-az1"].id &&
+      output.primary_public_subnet_id == output.primary.public_subnet_id &&
       output.primary.app_subnet_id == aws_subnet.app["apne2-az1"].id &&
       output.primary.data_subnet_id == aws_subnet.data["apne2-az1"].id &&
       output.scale_out.availability_zone_id == "apne2-az2" &&
@@ -51,11 +52,12 @@ run "network_with_shared_nat" {
   assert {
     condition = alltrue([
       for output_name, resources in {
-        app_placement     = ["aws_route.app_default", "aws_route_table_association.app"]
-        storage_placement = ["aws_route.data_default", "aws_route_table_association.data", "aws_vpc_security_group_ingress_rule.nat_app"]
+        primary_public_subnet_id = ["aws_route.public_default", "aws_route_table_association.public"]
+        app_placement            = ["aws_route.app_default", "aws_route_table_association.app"]
+        storage_placement        = ["aws_route.data_default", "aws_route_table_association.data", "aws_vpc_security_group_ingress_rule.nat_app"]
         } : toset(regexall("aws_[a-z_]+[.][a-z_]+", try(regex(
           "(?s)\noutput \"${output_name}\" \\{.*?\n  depends_on = \\[(.*?)\\]\n\\}",
-          replace(file("${path.module}/outputs.tf"), "/(?s:/[*].*?[*]/)|(#|//)[^\n]*/", "")
+          replace(replace(file("${path.module}/outputs.tf"), "\r\n", "\n"), "/(?s:/[*].*?[*]/)|(#|//)[^\n]*/", "")
       )[0], ""))) == toset(resources)
     ])
     error_message = "The placement outputs must wait for the routes and route table associations, so a destroy removes the ECS service and the hosts before their NAT path."

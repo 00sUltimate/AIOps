@@ -10,6 +10,7 @@ env/                   배포 시 실행하는 루트 모듈 + 배포 값 예시
                        환경 분리 (dev/prod) 없음 — env/ 는 하나뿐, workspace 도 없다
 modules/common         공용 Security Group · IAM role/policy
 modules/network        VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
+modules/loadtest       Session Manager로 접속하는 퍼블릭 서브넷의 k6 부하 테스트 서버 (선택)
 modules/compute        ECR · ECS on EC2 · WAS · ALB
 modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
 modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB · 코어에 사용)
@@ -22,6 +23,7 @@ modules/web            기존 S3 웹 번들용 CloudFront · www 별칭 · /api/
 `network`, `common`, `compute` 모듈과 첫 데이터 계층의 배치 코드, 모니터링 호스트 `observability` 코드가 준비되어 있다.
 
 단계별 개발 진행 상황은 [개발 체크리스트](DEVELOPMENT_CHECKLIST.md)에서 관리한다.
+부하 테스트용 EC2의 배포, 접속, 정리 절차는 [k6 Bastion](modules/loadtest/README.md)을 참고한다.
 모니터링 호스트를 켜고 접속하는 방법은 [모니터링 호스트](docs/was-monitoring.md)를 참고한다.
 코어를 켜고 확인하는 방법은 [코어](docs/core.md)를 참고한다.
 Redis 모의 환경은 [Redis HA 구성 및 장애 훈련](modules/redis_ha/README.md)을 참고한다.
