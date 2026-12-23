@@ -58,6 +58,7 @@ module "core" {
   }
   ready_command   = "curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:8080/actuator/health"
   boot_generation = var.core_boot_generation
+  exporters       = local.cadvisor
 }
 
 data "aws_partition" "current" {

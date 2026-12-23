@@ -12,7 +12,7 @@ import discover_targets
 
 VPC = "vpc-0123456789abcdef0"
 WAS = ("aiops-was", "aiops-was")
-FILES = ["mongodb", "nginx", "node", "pgbouncer", "postgres", "redis", "was"]
+FILES = ["cadvisor", "mongodb", "nginx", "node", "pgbouncer", "postgres", "redis", "was"]
 
 
 def instance(role, targets, address="10.42.32.10", state="running"):
@@ -81,7 +81,7 @@ class DiscoverTargetsTests(unittest.TestCase):
     def test_writes_every_file_with_the_labels_the_rules_expect(self):
         fake = FakeAws(
             [
-                instance("postgres", "node:9100 postgres:9187", "10.42.32.10"),
+                instance("postgres", "cadvisor:9101 node:9100 postgres:9187", "10.42.32.10"),
                 instance("pgbouncer", "node:9100 pgbouncer:9127", "10.42.32.11"),
                 instance("redis", "node:9100 redis:9121", "10.42.32.12"),
                 instance("nginx", "nginx:9113 node:9100", "10.42.32.13"),
@@ -91,6 +91,7 @@ class DiscoverTargetsTests(unittest.TestCase):
         )
         self.assertEqual(self.run_main(fake), 0, self.stderr.getvalue())
         expected = {
+            "cadvisor": [{"targets": ["10.42.32.10:9101"], "labels": {"target": "cadvisor:postgres", "role": "postgres"}}],
             "postgres": [{"targets": ["10.42.32.10:9187"], "labels": {"target": "postgres:main"}}],
             "pgbouncer": [{"targets": ["10.42.32.11:9127"], "labels": {"target": "pgbouncer:main"}}],
             "redis": [{"targets": ["10.42.32.12:9121"], "labels": {"target": "redis:main"}}],
@@ -123,7 +124,7 @@ class DiscoverTargetsTests(unittest.TestCase):
     def test_writes_empty_lists_without_targets(self):
         self.keep_old_files()
         self.assertEqual(self.run_main(FakeAws()), 0)
-        self.assertEqual([(self.directory / f"{name}.yml").read_text() for name in FILES], ["[]"] * 7)
+        self.assertEqual([(self.directory / f"{name}.yml").read_text() for name in FILES], ["[]"] * len(FILES))
 
     def test_without_a_was_service_ecs_is_not_called(self):
         self.keep_old_files()
@@ -202,7 +203,7 @@ class DiscoverTargetsTests(unittest.TestCase):
 
         with mock.patch.object(discover_targets.os, "replace", replace):
             self.assertEqual(self.run_main(FakeAws()), 0)
-        self.assertEqual(replaced, [(str(self.directory), 0o644)] * 7)
+        self.assertEqual(replaced, [(str(self.directory), 0o644)] * len(FILES))
         self.assertEqual({path.stat().st_mode & 0o777 for path in self.directory.iterdir()}, {0o644})
 
 

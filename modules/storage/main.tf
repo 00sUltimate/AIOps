@@ -33,17 +33,19 @@ locals {
     }
   }
   exporters = {
-    for role in ["postgres", "pgbouncer"] : role => {
+    for role in ["postgres", "pgbouncer"] : role => merge({
       for name, exporter in local.exporter_catalog :
       name => "${exporter.options} ${exporter.image}@${var.exporter_images[name]}${exporter.args}"
       if contains(exporter.roles, role) && lookup(var.exporter_images, name, null) != null
-    }
+      }, {
+      for name, exporter in var.cadvisor : name => "${exporter.options} ${exporter.image} ${exporter.args}"
+    })
   }
   # 모니터링 호스트가 이 태그로 수집 대상을 찾는다. 형식은 modules/container_host 와 같다.
   metrics_tags = {
     for role, exporters in local.exporters : role => length(exporters) == 0 ? {} : {
       MetricsRole    = role
-      MetricsTargets = join(" ", [for name in keys(exporters) : "${name}:${local.exporter_catalog[name].port}"])
+      MetricsTargets = join(" ", [for name in keys(exporters) : "${name}:${merge(local.exporter_catalog, var.cadvisor)[name].port}"])
     }
   }
   bootstrap = {

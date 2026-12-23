@@ -67,7 +67,7 @@ run "first_plan" {
   assert {
     condition = (
       length(module.core) == 1 && output.core.port == 8080 && output.observability.alertmanager_enabled &&
-      toset([for name in module.common.internal_connections : name if strcontains(name, "core")]) == toset(["monitoring_to_core", "core_to_monitoring", "core_to_mongodb"])
+      toset([for name in module.common.internal_connections : name if strcontains(name, "core")]) == toset(["monitoring_to_core", "monitoring_to_core_cadvisor", "core_to_monitoring", "core_to_mongodb"])
     )
     error_message = "A core digest must plan the host, its connections and Alertmanager before any address is known."
   }

@@ -6,9 +6,10 @@ import subprocess
 import sys
 import traceback
 
-# 라벨 값은 DockerSource의 알림 규칙과 같아야 한다. node만 호스트 역할로 라벨을 만든다.
+# 라벨 값은 DockerSource의 알림 규칙과 같아야 한다. None인 수집기는 호스트 역할로 라벨을 만든다.
 EXPORTER_TARGETS = {
     "node": None,
+    "cadvisor": None,
     "postgres": "postgres:main",
     "pgbouncer": "pgbouncer:main",
     "redis": "redis:main",
@@ -51,7 +52,7 @@ def host_groups(instance: dict, errors: list) -> list:
             errors.append(f"{instance['InstanceId']}: bad MetricsTargets entry {entry!r}")
             continue
         name, port = match.groups()
-        labels = {"target": f"node:{role}", "role": role} if name == "node" else {"target": EXPORTER_TARGETS[name]}
+        labels = {"target": f"{name}:{role}", "role": role} if EXPORTER_TARGETS[name] is None else {"target": EXPORTER_TARGETS[name]}
         groups.append((name, {"targets": [f"{address}:{port}"], "labels": labels}))
     return groups
 

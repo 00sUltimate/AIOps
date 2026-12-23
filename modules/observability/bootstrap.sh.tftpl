@@ -126,3 +126,27 @@ UNIT
 systemctl daemon-reload
 # --now 의 시작 실패가 나머지 유닛의 시작을 막지 않게 한 번에 켠다.
 systemctl enable --now %{ for name in keys(containers) }aiops-${name}.service %{ endfor }aiops-discover-targets.timer
+%{ for name, run in cadvisor ~}
+
+# 모니터링 컨테이너와 달리 공개 이미지라 유닛이 직접 받는다. pull 실패는 부팅을 막지 않고 재시도한다.
+cat >/etc/systemd/system/aiops-${name}-exporter.service <<'UNIT'
+[Unit]
+Description=${name} exporter container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f ${name}-exporter
+ExecStart=/usr/bin/docker run --rm --name ${name}-exporter --network host --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges ${run}
+ExecStop=/usr/bin/docker stop ${name}-exporter
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aiops-${name}-exporter.service
+%{ endfor ~}

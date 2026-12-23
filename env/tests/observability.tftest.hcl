@@ -524,3 +524,35 @@ run "reject_incomplete_webhook_secret" {
 
   expect_failures = [var.alertmanager_webhook_secret]
 }
+
+run "cadvisor_tags_the_host" {
+  command = plan
+
+  module {
+    source = "../modules/observability"
+  }
+
+  variables {
+    images = {
+      prometheus   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      alertmanager = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      grafana      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+    cadvisor = {
+      cadvisor = {
+        image   = "gcr.io/cadvisor/cadvisor@sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        port    = 9101
+        options = ""
+        args    = "--port=9101"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_instance.monitoring[0].tags == tomap({ Name = "aiops-monitoring", MetricsRole = "monitoring", MetricsTargets = "cadvisor:9101" }) &&
+      strcontains(aws_instance.monitoring[0].user_data, "\nsystemctl enable --now aiops-cadvisor-exporter.service\n")
+    )
+    error_message = "The monitoring host must run cAdvisor and be tagged as its target."
+  }
+}

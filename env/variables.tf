@@ -258,6 +258,17 @@ variable "host_exporter_images" {
   }
 }
 
+variable "cadvisor_image_digest" {
+  type        = string
+  description = "Public image digest of gcr.io/cadvisor/cadvisor, run on every Docker EC2 host (data tiers, replicas, Nginx, core and monitoring). Null runs no cAdvisor. Changing it replaces those hosts."
+  default     = null
+
+  validation {
+    condition     = var.cadvisor_image_digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", var.cadvisor_image_digest))
+    error_message = "cadvisor_image_digest must be a SHA-256 digest such as sha256:<64 hex>."
+  }
+}
+
 variable "postgres_data_volume_size_gib" {
   type        = number
   description = "Size of the persistent PostgreSQL data volume in GiB"

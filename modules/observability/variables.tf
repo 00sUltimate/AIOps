@@ -62,3 +62,15 @@ variable "alertmanager_webhook_secret" {
   description = "Secrets Manager JSON secret and its key holding the webhook bearer token. The host reads it at every Alertmanager start."
   default     = null
 }
+
+variable "cadvisor" {
+  type = map(object({
+    image   = string
+    port    = number
+    options = string
+    args    = string
+  }))
+  description = "cAdvisor unit of the monitoring host, keyed \"cadvisor\". Empty runs none."
+  default     = {}
+  nullable    = false
+}

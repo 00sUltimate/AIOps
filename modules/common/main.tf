@@ -22,6 +22,8 @@ locals {
     { monitoring_to_app = { source = "monitoring", destination = "app", port = 8081 } },
     { for workload, port in local.exporter_ports : "monitoring_to_${workload}" => { source = "monitoring", destination = workload, port = port } },
     { for workload in keys(local.exporter_ports) : "monitoring_to_${workload}_node" => { source = "monitoring", destination = workload, port = 9100 } },
+    # 모니터링 자신의 cAdvisor는 호스트 안에서 긁으므로 규칙이 없다.
+    { for workload in concat(keys(local.exporter_ports), ["core"]) : "monitoring_to_${workload}_cadvisor" => { source = "monitoring", destination = workload, port = 9101 } },
   )
 
   # 복제본은 primary와 같은 보안 그룹을 쓰므로 그룹 안의 연결을 연다.

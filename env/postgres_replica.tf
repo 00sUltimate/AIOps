@@ -24,9 +24,9 @@ module "postgres_replica" {
     MONITOR_DB_PASSWORD  = "PG_MONITOR_PASSWORD"
   }
   ready_command = "docker exec postgres-replica true"
-  exporters = {
+  exporters = merge({
     for name in ["node", "postgres"] :
     name => merge(local.host_exporter_catalog[name], { image = "${local.host_exporter_catalog[name].image}@${var.storage_exporter_images[name]}" })
     if lookup(var.storage_exporter_images, name, null) != null
-  }
+  }, local.cadvisor)
 }

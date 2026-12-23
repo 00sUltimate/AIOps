@@ -91,6 +91,11 @@ was_log_store_capped_bytes = 5368709120
 # }
 host_exporter_images = {}
 
+# 모든 Docker EC2(데이터 계층 · 복제본 · Nginx · 코어 · 모니터링)의 cAdvisor 이미지 다이제스트. 공개 이미지 gcr.io/cadvisor/cadvisor:v0.55.1을 쓴다. null이면 띄우지 않는다.
+# 넣거나 바꾸면 그 EC2가 모두 교체되어 WAS의 DB · Redis 경로가 끊긴다. docs/deployment.md의 지표 수집기 절 참고.
+# cadvisor_image_digest = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+cadvisor_image_digest = null
+
 # ECR의 tripadvisor/infcore에 게시된 이미지 다이제스트. null이면 코어 EC2 · 권한 · 보안 그룹을 만들지 않는다.
 # observability_images와 mongodb_image_digest가 필요하고 아래 Alertmanager 웹훅 두 입력은 null이어야 한다. docs/core.md 참고.
 # core_image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
