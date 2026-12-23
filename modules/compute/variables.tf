@@ -125,6 +125,16 @@ variable "was_redis_endpoint" {
   default     = null
 }
 
+variable "was_log_forwarder" {
+  type = object({
+    image_digest = string
+    mongo_host   = string
+    mongo_db     = string
+  })
+  description = "tripadvisor/fluentd digest and MongoDB target of the log forwarder sidecar added to reviewed WAS releases, which reads MONGO_LOG_USER and MONGO_LOG_PASSWORD from the WAS secret. Null keeps the awslogs driver."
+  default     = null
+}
+
 variable "was_db_direct_url" {
   type        = string
   description = "Direct PostgreSQL JDBC URL passed as DB_DIRECT_URL to reviewed WAS releases for Flyway and Spring Batch metadata. Null omits it."

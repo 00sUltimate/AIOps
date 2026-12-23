@@ -130,7 +130,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 ### 앱 로그 적재 경로
 
-`was_log_store_enabled = true`는 WAS가 Nginx `27017`을 거쳐 MongoDB의 `aiops.app_logs`에 쓰는 경로를 연다. 로그를 보내는 WAS 쪽 전달기는 아직 없다. 이 절의 동작은 실제 AWS에서 검증하지 않았다.
+`was_log_store_enabled = true`는 WAS가 Nginx `27017`을 거쳐 MongoDB의 `aiops.app_logs`에 쓰는 경로를 연다. 로그를 보내는 WAS 쪽 전달기는 이 경로를 켠 뒤 [따로 붙인다](#로그-전달기). 이 절의 동작은 실제 AWS에서 검증하지 않았다.
 
 **켜는 적용에서 MongoDB EC2와 Nginx EC2가 교체된다.** 옛 Nginx 삭제부터 새 Nginx 준비와 WAS 서비스 갱신까지 WAS는 DB와 Redis를 모두 잃고, MongoDB가 돌아올 때까지 코어도 MongoDB를 잃는다. 점검 시간에 적용한다.
 
@@ -144,7 +144,16 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 - **MongoDB만 부팅에 실패한 경우**: Nginx는 MongoDB의 준비를 기다리지 않으므로 WAS의 DB · Redis 경로는 돌아온다. 원인을 고치고 `mongodb_boot_generation`을 1 올려 다시 적용한다.
 - **상한 변경**: `was_log_store_capped_bytes`를 바꾸면 MongoDB EC2만 교체된다. 줄이면 넘치는 오래된 로그가 지워진다.
-- **끄기**: `was_log_store_enabled = false`를 적용하면 두 EC2가 다시 교체되고 같은 중단이 생긴다. 이미 만든 계정과 `app_logs` 컬렉션은 MongoDB에 남는다. `nginx_image_digest`나 `mongodb_image_digest`를 null로 바꾸려면 먼저 끄거나 같은 적용에서 끈다.
+- **끄기**: `was_log_store_enabled = false`를 적용하면 두 EC2가 다시 교체되고 같은 중단이 생긴다. 이미 만든 계정과 `app_logs` 컬렉션은 MongoDB에 남는다. `nginx_image_digest`나 `mongodb_image_digest`를 null로 바꾸려면 먼저 끄거나 같은 적용에서 끈다. 전달기를 붙였으면 `fluentd_image_digest`를 먼저 null로 적용한다.
+
+### 로그 전달기
+
+`fluentd_image_digest`를 넣으면 WAS 태스크에 Fluentd 컨테이너(FireLens)가 붙고, WAS 로그가 CloudWatch 대신 위 경로로 간다. null이면 지금처럼 CloudWatch에 쓴다. 실제 AWS에서 검증하지 않았다.
+
+- **선행 조건**: `was_log_store_enabled = true`가 이미 적용돼 있어야 한다. `aiops/was` 시크릿(다른 이름은 `was_secret_name`)에 `aiops/data`와 같은 값의 `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD`를 **먼저** 넣는다. 없으면 새 태스크가 뜨지 못한다. ECR `tripadvisor/fluentd`에 이미지를 게시하고, 배포 키에 그 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`를 준다.
+- **적용**: 값을 넣거나 바꾸거나 빼면 WAS 태스크가 순차 교체된다. **Nginx가 교체되는 적용과 함께 하지 않는다.** 새 태스크가 실패하면 ECS가 삭제된 옛 Nginx 주소를 쓰는 작업 정의로 되돌리기 때문이다.
+- **로그 위치**: 붙인 뒤의 WAS 로그는 MongoDB `aiops.app_logs`에 있다. CloudWatch `/ecs/<name>-was`에는 롤백된 옛 태스크만 쓴다. 전달기 자신의 로그는 호스트의 `docker logs`로 본다.
+- **메모리**: 태스크 메모리는 864 MiB(전달기 상한 160 MiB 포함)다. `t3.small`의 등록 메모리 1894 MiB에서 cAdvisor 몫 128 MiB를 뺀 자리에 태스크 2개가 들어가게 잡았다. 1894는 배포 전 추정값이므로, 배포 후 `aws ecs describe-container-instances`의 `registeredResources` 중 `MEMORY`로 확인한다.
 
 ### PostgreSQL 복제본
 
