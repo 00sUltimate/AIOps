@@ -4,8 +4,7 @@ import re
 import subprocess
 import time
 
-# Terraform's stability wait can end before ECS marks the rollout COMPLETED, and an outside task count change
-# may then start one more task, so poll for up to ~5 minutes.
+# Terraform's stability wait can end before ECS marks the rollout COMPLETED, so poll for up to ~5 minutes.
 SERVICE_ATTEMPTS = 60
 
 
@@ -15,11 +14,11 @@ def _found(response):
 
 def _stable(service):
     deployments = service.get("deployments", [])
+    # 오토 스케일링이 늘린 태스크는 스팟 호스트를 수 분 기다릴 수 있어, 태스크 수 일치가 아니라 배포 상태를 본다.
     return (len(deployments) == 1 and deployments[0]["status"] == "PRIMARY"
             and deployments[0].get("rolloutState") == "COMPLETED"
             and service["desiredCount"] >= 1
-            and service["runningCount"] == service["desiredCount"]
-            and service["pendingCount"] == 0)
+            and service["runningCount"] >= 1)
 
 
 def _in_progress(response):

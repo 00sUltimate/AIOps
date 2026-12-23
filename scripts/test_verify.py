@@ -36,7 +36,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_incomplete_deployment(self):
         incomplete = response("was:5")
-        incomplete["services"][0]["pendingCount"] = 1
+        incomplete["services"][0]["deployments"][0]["rolloutState"] = "IN_PROGRESS"
         for data in [incomplete, {"failures": [{}]}, {"services": []}]:
             with self.assertRaises(SystemExit):
                 check_service(data, "was:5")
@@ -61,15 +61,31 @@ class VerifyTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "not stable"):
             check_service(empty, "was:5")
 
-    def test_running_must_equal_desired(self):
-        for desired in (2, 3):  # 3 은 밖에서 바꾼 수다.
+    @patch("verify.check_health")
+    @patch("verify.time.sleep")
+    @patch("verify.subprocess.check_output")
+    def test_scaling_after_completed_rollout_passes(self, aws, sleep, health):
+        for running, pending in ((1, 2), (2, 0), (4, 0)):  # 확장 대기, 확장 중, 재균형·축소 중
             data = response("was:5")
-            data["services"][0].update(desiredCount=desired, runningCount=desired)
+            data["services"][0].update(desiredCount=3, runningCount=running, pendingCount=pending)
+            aws.return_value = json.dumps(data)
+            verify(self.CONFIG)
+        self.assertEqual(aws.call_count, 3)
+        sleep.assert_not_called()
+
+    def test_no_running_task_is_not_stable(self):
+        for state in ("COMPLETED", "IN_PROGRESS", "FAILED", None):
+            data = response("was:5")
+            data["services"][0].update(runningCount=0, pendingCount=1)
+            data["services"][0]["deployments"][0]["rolloutState"] = state
+            with self.assertRaisesRegex(SystemExit, "not stable"):
+                check_service(data, "was:5")
+
+    def test_missing_rollout_state_is_not_stable(self):
+        data = response("was:5")
+        del data["services"][0]["deployments"][0]["rolloutState"]
+        with self.assertRaisesRegex(SystemExit, "not stable"):
             check_service(data, "was:5")
-            for running in (1, desired + 1):  # 재균형 중에는 하나 더 떠 있다.
-                data["services"][0]["runningCount"] = running
-                with self.assertRaisesRegex(SystemExit, "not stable"):
-                    check_service(data, "was:5")
 
     @patch("verify.check_health")
     @patch("verify.time.sleep")

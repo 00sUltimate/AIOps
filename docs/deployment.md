@@ -369,7 +369,7 @@ aws ecs describe-container-instances --region ap-northeast-2 --cluster <name>-wa
 
 ## 배포 후 확인과 복구
 
-Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크 수와 리비전이 기대값과 일치하는지 검사한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.
+Terraform 적용이 성공하면 `scripts/verify.py`에서 현재 서비스의 PRIMARY 배포가 완료됐는지, 실행 중인 태스크가 1개 이상인지, 리비전이 기대값과 일치하는지 검사한다. 오토 스케일링이 늘린 태스크가 아직 대기 중이어도 통과한다. ALB에는 상태 검사 경로로 최대 6회 요청하며, 요청당 8초의 제한과 재시도 간격 5초를 둔다. HTTP 200만 통과한다. WAS를 비활성화한 인프라 전용 실행에서는 생략한다.
 
 이 검사는 태스크가 놓인 호스트 그룹과 가용 영역을 보지 않는다. 적용 뒤 아래 명령으로 태스크가 어느 capacity provider에 놓였는지 확인한다. `<name>`은 Terraform 변수 `name`의 값이다. 태스크가 1개면 `<name>-was-primary`에 놓이는 것을 의도했지만 실제 AWS에서 확인하지 않았다. `<name>-was-scale-out`이면 [WAS 호스트의 확장과 스팟](#was-호스트의-확장과-스팟)의 배포 항목을 따른다.
 
