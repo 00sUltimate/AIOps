@@ -8,6 +8,11 @@ trap '[ $? -eq 0 ] || mark FAIL "$phase"' EXIT
 mark START
 systemctl enable --now amazon-ssm-agent
 systemctl is-active --quiet amazon-ssm-agent
+%{ if ssh_enabled ~}
+phase=ssh
+systemctl enable --now sshd
+systemctl is-active --quiet sshd
+%{ endif ~}
 
 phase=download
 version=v2.4.0
