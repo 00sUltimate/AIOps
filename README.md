@@ -192,10 +192,10 @@ postgres_data_volume_size_gib = 20
 
 `standby`를 주면 EC2 한 대 대신 대기 노드를 만든다. 따로 둔 네트워크 인터페이스를 기본 인터페이스로 쓰는 launch template과 최소 0 · 최대 1 · 처음 0대인 Auto Scaling 그룹(`asg_name`, 이름은 `aiops-host-<이름>`)이며, 노드는 항상 스팟 인스턴스다. 아직 env에서는 쓰지 않는다.
 
-- **주소**: 노드가 0대일 때도 `stable_ip`로 정해져 있다. `standby.availability_zone`은 `subnet_id`의 AZ와 같아야 한다.
+- **주소**: 노드가 0대일 때도 `stable_ip`로 정해져 있다. 그룹의 AZ는 `subnet_id`에서 읽는다. 노드가 떠 있을 때 `subnet_id`를 바꾸려면 먼저 0대로 내린다(기본 인터페이스는 떠 있는 노드에서 분리되지 않는다).
 - **노드 수**: Terraform 밖에서 조절하고 Terraform은 되돌리지 않는다. 준비 게이트가 없으므로 apply가 성공해도 노드가 준비됐다는 뜻은 아니다.
 - **데이터**: 남지 않는다. `data_volume`과 함께 주면 plan이 실패한다.
-- **교체**: launch template이 바뀌면 instance refresh가 옛 노드를 내린 뒤 새 노드를 띄운다. 새 AMI만으로는 바뀌지 않는다.
+- **교체**: launch template이 바뀌면 instance refresh가 노드를 교체하고, 그동안 0대가 될 수 있다. 종료와 시작의 순서는 보장되지 않아 옛 노드가 인터페이스를 놓기 전에는 새 노드의 시작이 실패할 수 있으며, 그룹의 재시도에 맡긴다(실제 AWS에서는 아직 확인하지 않았다). 새 AMI만으로는 교체되지 않는다.
 - **스팟 중단**: AWS가 노드를 회수하면 그룹이 같은 주소로 다시 띄우려고 시도하지만, 스팟 용량이 없으면 0대로 남는다. 계정에 `AWSServiceRoleForEC2Spot` 서비스 연결 역할이 있어야 한다.
 - **지표**: 수집 대상 역할(`MetricsRole`)은 이름이 아니라 `standby.metrics_role`이다. primary와 같은 값을 준다.
 

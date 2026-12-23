@@ -59,6 +59,12 @@ data "aws_secretsmanager_secret" "this" {
   name  = var.secret_name
 }
 
+# 인터페이스와 그룹의 AZ가 어긋나면 노드를 처음 늘릴 때에야 실패하므로 서브넷에서 읽는다.
+data "aws_subnet" "standby" {
+  count = var.standby == null ? 0 : 1
+  id    = var.subnet_id
+}
+
 resource "aws_iam_role" "this" {
   name = local.host_name
   assume_role_policy = jsonencode({
@@ -215,14 +221,15 @@ resource "aws_autoscaling_group" "this" {
   max_size         = 1
   desired_capacity = 0
   # 기존 인터페이스를 쓰는 launch template은 서브넷 대신 AZ 하나를 줘야 한다.
-  availability_zones = [var.standby.availability_zone]
+  availability_zones = [data.aws_subnet.standby[0].availability_zone]
 
   launch_template {
     id      = aws_launch_template.this[0].id
     version = aws_launch_template.this[0].latest_version
   }
 
-  # 인터페이스가 하나라 옛 노드를 먼저 내려야 새 노드가 뜬다.
+  # 한 대뿐이라 교체 중 0대가 되는 것을 허용한다. 종료와 시작의 순서는 보장되지 않아,
+  # 옛 노드가 인터페이스를 놓기 전의 시작은 실패할 수 있고 그룹의 재시도에 맡긴다 (실제 AWS에서는 미확인).
   instance_refresh {
     strategy = "Rolling"
 

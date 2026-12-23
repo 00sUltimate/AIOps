@@ -135,21 +135,15 @@ variable "data_volume" {
 
 variable "standby" {
   type = object({
-    availability_zone    = string
     metrics_role         = string
     root_volume_size_gib = optional(number)
   })
-  description = "Run the host as a Spot node of an Auto Scaling group of 0 to 1 instances, starting at 0, behind a fixed private address instead of as one EC2 instance. availability_zone must be the zone of subnet_id, metrics_role is the role of the primary it backs. The node keeps no data. Null runs the single instance."
+  description = "Run the host as a Spot node of an Auto Scaling group of 0 to 1 instances, starting at 0, behind a fixed private address instead of as one EC2 instance. metrics_role is the role of the primary it backs. The node keeps no data. Null runs the single instance."
   default     = null
 
   validation {
     condition     = var.standby == null || var.data_volume == null
     error_message = "standby cannot be combined with data_volume, because the node is replaced freely and keeps no data."
-  }
-
-  validation {
-    condition     = var.standby == null ? true : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9][a-z]$", var.standby.availability_zone))
-    error_message = "standby.availability_zone must be an availability zone name such as ap-northeast-2a."
   }
 
   validation {

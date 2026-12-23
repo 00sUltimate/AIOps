@@ -180,7 +180,7 @@ run "user_data_without_exporters_is_pinned" {
   assert {
     condition = (
       length(aws_instance.this) == 1 && length(terraform_data.ready) == 1 &&
-      length(aws_launch_template.this) == 0 && length(aws_autoscaling_group.this) == 0 &&
+      length(aws_launch_template.this) == 0 && length(aws_autoscaling_group.this) == 0 && length(data.aws_subnet.standby) == 0 &&
       output.asg_name == null && output.stable_ip == null
     )
     error_message = "Without standby the host must stay one gated on-demand instance, with no Spot launch template, group or separate interface."
@@ -561,6 +561,12 @@ run "volume_and_interface_wiring" {
     error_message = "Only the instance may be tagged as a metrics target, not its volume or interface."
   }
 
+  # 비운 블록은 plan에서 미정이라 모의 apply에서 단언한다.
+  assert {
+    condition     = length(aws_instance.this[0].instance_market_options) == 0
+    error_message = "A host without standby must stay on demand."
+  }
+
   assert {
     condition     = output.private_ip == "10.42.32.50" && output.data_volume_id == "vol-0123456789abcdef0"
     error_message = "The outputs must give the address of the separate interface and the data volume."
@@ -636,7 +642,6 @@ run "standby_group" {
     name = "redis-replica"
     tags = { Project = "test" }
     standby = {
-      availability_zone    = "ap-northeast-2a"
       metrics_role         = "redis"
       root_volume_size_gib = 20
     }
@@ -647,6 +652,11 @@ run "standby_group" {
         port  = 9121
       }
     }
+  }
+
+  override_data {
+    target = data.aws_subnet.standby
+    values = { availability_zone = "ap-northeast-2c" }
   }
 
   assert {
@@ -661,18 +671,19 @@ run "standby_group" {
     condition = (
       aws_autoscaling_group.this[0].min_size == 0 && aws_autoscaling_group.this[0].max_size == 1 &&
       aws_autoscaling_group.this[0].desired_capacity == 0 &&
-      aws_autoscaling_group.this[0].availability_zones == toset(["ap-northeast-2a"]) &&
+      aws_autoscaling_group.this[0].availability_zones == toset(["ap-northeast-2c"]) && data.aws_subnet.standby[0].id == var.subnet_id &&
       length(aws_autoscaling_group.this[0].mixed_instances_policy) == 0 &&
       one(aws_autoscaling_group.this[0].instance_refresh).strategy == "Rolling" &&
       one(one(aws_autoscaling_group.this[0].instance_refresh).preferences).min_healthy_percentage == 0 &&
       aws_autoscaling_group.this[0].name == "aiops-host-redis-replica" && output.asg_name == "aiops-host-redis-replica"
     )
-    error_message = "The standby group must start empty, hold at most one node in the given zone and remove the old node before starting a new one."
+    error_message = "The standby group must start empty, hold at most one node in the zone of its subnet and allow zero nodes while one is replaced."
   }
 
   assert {
     condition = (
       one(aws_launch_template.this[0].instance_market_options).market_type == "spot" &&
+      length(one(aws_launch_template.this[0].instance_market_options).spot_options) == 0 &&
       aws_launch_template.this[0].instance_type == "t3.micro" &&
       one(aws_launch_template.this[0].iam_instance_profile).name == "aiops-host-redis-replica" &&
       one(aws_launch_template.this[0].metadata_options).http_tokens == "required" &&
@@ -727,7 +738,7 @@ run "standby_wiring" {
 
   variables {
     name    = "redis-replica"
-    standby = { availability_zone = "ap-northeast-2a", metrics_role = "redis" }
+    standby = { metrics_role = "redis" }
   }
 
   override_resource {
@@ -767,22 +778,8 @@ run "reject_standby_with_data_volume" {
   }
 
   variables {
-    standby     = { availability_zone = "ap-northeast-2a", metrics_role = "redis" }
+    standby     = { metrics_role = "redis" }
     data_volume = { size_gib = 30, availability_zone = "ap-northeast-2a", container_path = "/data/db" }
-  }
-
-  expect_failures = [var.standby]
-}
-
-run "reject_standby_region_as_zone" {
-  command = plan
-
-  module {
-    source = "../modules/container_host"
-  }
-
-  variables {
-    standby = { availability_zone = "ap-northeast-2", metrics_role = "redis" }
   }
 
   expect_failures = [var.standby]
@@ -796,7 +793,7 @@ run "reject_standby_without_metrics_role" {
   }
 
   variables {
-    standby = { availability_zone = "ap-northeast-2a", metrics_role = "" }
+    standby = { metrics_role = "" }
   }
 
   expect_failures = [var.standby]
@@ -810,7 +807,21 @@ run "reject_standby_root_volume_below_image" {
   }
 
   variables {
-    standby = { availability_zone = "ap-northeast-2a", metrics_role = "redis", root_volume_size_gib = 7 }
+    standby = { metrics_role = "redis", root_volume_size_gib = 7 }
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "reject_standby_fractional_root_volume" {
+  command = plan
+
+  module {
+    source = "../modules/container_host"
+  }
+
+  variables {
+    standby = { metrics_role = "redis", root_volume_size_gib = 8.5 }
   }
 
   expect_failures = [var.standby]
