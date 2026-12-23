@@ -109,3 +109,15 @@ variable "postgres_data_volume_size_gib" {
     error_message = "postgres_data_volume_size_gib must be a positive integer."
   }
 }
+
+variable "cadvisor" {
+  type = map(object({
+    image   = string
+    port    = number
+    options = string
+    args    = string
+  }))
+  description = "cAdvisor unit of both storage hosts, keyed \"cadvisor\". Empty runs none."
+  default     = {}
+  nullable    = false
+}

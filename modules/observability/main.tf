@@ -84,6 +84,7 @@ resource "aws_instance" "monitoring" {
       }
     }
     webhook_secret_arn = one(data.aws_secretsmanager_secret.webhook[*].arn)
+    cadvisor           = { for name, exporter in var.cadvisor : name => "${exporter.options} ${exporter.image} ${exporter.args}" }
     env_file           = file("${path.module}/../container_host/env_file.py")
     discover_targets   = file("${path.module}/discover_targets.py")
     discovery_args     = concat([var.vpc_id], var.was_service == null ? [] : [var.was_service.cluster, var.was_service.service])
@@ -112,7 +113,11 @@ resource "aws_instance" "monitoring" {
     volume_size = 20
   }
 
-  tags = merge(var.tags, { Name = "${var.name}-monitoring" })
+  # 수집 대상 태그의 형식은 modules/container_host 와 같다.
+  tags = merge(var.tags, { Name = "${var.name}-monitoring" }, length(var.cadvisor) == 0 ? {} : {
+    MetricsRole    = "monitoring"
+    MetricsTargets = join(" ", [for name, exporter in var.cadvisor : "${name}:${exporter.port}"])
+  })
 
   depends_on = [aws_iam_role_policy_attachment.monitoring_ssm, aws_iam_role_policy.monitoring]
 

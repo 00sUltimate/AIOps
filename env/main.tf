@@ -38,12 +38,21 @@ locals {
       env     = { DATA_SOURCE_PASS = "MONITOR_DB_PASSWORD" }
     }
   }
+  # 모든 Docker 호스트가 같은 정의를 쓴다. 다이제스트가 없으면 빈 map이다.
+  cadvisor = {
+    for digest in var.cadvisor_image_digest[*] : "cadvisor" => {
+      image   = "gcr.io/cadvisor/cadvisor@${digest}"
+      port    = 9101
+      options = "--volume /:/rootfs:ro --volume /var/run:/var/run:ro --volume /sys:/sys:ro --volume /var/lib/docker:/var/lib/docker:ro"
+      args    = "--port=9101 --docker_only=true --store_container_labels=false --enable_metrics=cpu,memory"
+    }
+  }
   host_exporters = {
-    for host in ["redis", "nginx", "mongodb"] : host => {
+    for host in ["redis", "nginx", "mongodb"] : host => merge({
       for name, exporter in local.host_exporter_catalog :
       name => merge(exporter, { image = "${exporter.image}@${var.host_exporter_images[name]}" })
       if contains(["node", host], name) && lookup(var.host_exporter_images, name, null) != null
-    }
+    }, local.cadvisor)
   }
 }
 
@@ -109,6 +118,7 @@ module "storage" {
   was_secret_name               = var.was_secret_name
   data_secret_name              = var.data_secret_name
   exporter_images               = var.storage_exporter_images
+  cadvisor                      = local.cadvisor
   db_name                       = var.was_db_name
   boot_generation               = var.storage_boot_generation
   data_subnet_id                = module.network.storage_placement.data_subnet_id
@@ -228,6 +238,7 @@ module "observability" {
   was_service                 = module.compute.was_service
   alertmanager_webhook_url    = local.alertmanager_webhook.url
   alertmanager_webhook_secret = local.alertmanager_webhook.secret
+  cadvisor                    = local.cadvisor
 }
 
 moved {

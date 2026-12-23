@@ -240,17 +240,22 @@ run "common_security_with_monitoring" {
         "${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
         if rule.referenced_security_group_id == output.security_group_ids.monitoring
         } == {
-        monitoring_to_app            = "${output.security_group_ids.app}:tcp:8081-8081"
-        monitoring_to_mongodb        = "${output.security_group_ids.mongodb}:tcp:9216-9216"
-        monitoring_to_mongodb_node   = "${output.security_group_ids.mongodb}:tcp:9100-9100"
-        monitoring_to_nginx          = "${output.security_group_ids.nginx}:tcp:9113-9113"
-        monitoring_to_nginx_node     = "${output.security_group_ids.nginx}:tcp:9100-9100"
-        monitoring_to_pgbouncer      = "${output.security_group_ids.pgbouncer}:tcp:9127-9127"
-        monitoring_to_pgbouncer_node = "${output.security_group_ids.pgbouncer}:tcp:9100-9100"
-        monitoring_to_postgres       = "${output.security_group_ids.postgres}:tcp:9187-9187"
-        monitoring_to_postgres_node  = "${output.security_group_ids.postgres}:tcp:9100-9100"
-        monitoring_to_redis          = "${output.security_group_ids.redis}:tcp:9121-9121"
-        monitoring_to_redis_node     = "${output.security_group_ids.redis}:tcp:9100-9100"
+        monitoring_to_app                = "${output.security_group_ids.app}:tcp:8081-8081"
+        monitoring_to_mongodb            = "${output.security_group_ids.mongodb}:tcp:9216-9216"
+        monitoring_to_mongodb_cadvisor   = "${output.security_group_ids.mongodb}:tcp:9101-9101"
+        monitoring_to_mongodb_node       = "${output.security_group_ids.mongodb}:tcp:9100-9100"
+        monitoring_to_nginx              = "${output.security_group_ids.nginx}:tcp:9113-9113"
+        monitoring_to_nginx_cadvisor     = "${output.security_group_ids.nginx}:tcp:9101-9101"
+        monitoring_to_nginx_node         = "${output.security_group_ids.nginx}:tcp:9100-9100"
+        monitoring_to_pgbouncer          = "${output.security_group_ids.pgbouncer}:tcp:9127-9127"
+        monitoring_to_pgbouncer_cadvisor = "${output.security_group_ids.pgbouncer}:tcp:9101-9101"
+        monitoring_to_pgbouncer_node     = "${output.security_group_ids.pgbouncer}:tcp:9100-9100"
+        monitoring_to_postgres           = "${output.security_group_ids.postgres}:tcp:9187-9187"
+        monitoring_to_postgres_cadvisor  = "${output.security_group_ids.postgres}:tcp:9101-9101"
+        monitoring_to_postgres_node      = "${output.security_group_ids.postgres}:tcp:9100-9100"
+        monitoring_to_redis              = "${output.security_group_ids.redis}:tcp:9121-9121"
+        monitoring_to_redis_cadvisor     = "${output.security_group_ids.redis}:tcp:9101-9101"
+        monitoring_to_redis_node         = "${output.security_group_ids.redis}:tcp:9100-9100"
       } &&
       {
         for name, rule in aws_vpc_security_group_egress_rule.internal : name =>
@@ -260,7 +265,7 @@ run "common_security_with_monitoring" {
         "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
       }
     )
-    error_message = "The monitoring host must reach exactly the eleven metrics ports, on both endpoints of every connection."
+    error_message = "The monitoring host must reach exactly the sixteen metrics ports, on both endpoints of every connection."
   }
 
   # 키가 바뀌면 배포된 규칙이 삭제 · 재생성된다. 모니터링으로 들어가는 규칙도 아직 없다.
@@ -294,6 +299,7 @@ run "common_security_with_monitoring_alone" {
       toset(output.internal_connections) == toset([
         "alb_to_app", "app_to_pgbouncer", "app_to_postgres", "pgbouncer_to_postgres", "monitoring_to_app",
         "monitoring_to_pgbouncer", "monitoring_to_pgbouncer_node", "monitoring_to_postgres", "monitoring_to_postgres_node",
+        "monitoring_to_pgbouncer_cadvisor", "monitoring_to_postgres_cadvisor",
       ])
     )
     error_message = "A disabled workload must have no metrics rule."
@@ -321,7 +327,8 @@ run "common_security_with_core" {
         "${rule.referenced_security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
         if rule.security_group_id == output.security_group_ids.core
         } == {
-        monitoring_to_core = "${output.security_group_ids.monitoring}:tcp:8080-8080"
+        monitoring_to_core          = "${output.security_group_ids.monitoring}:tcp:8080-8080"
+        monitoring_to_core_cadvisor = "${output.security_group_ids.monitoring}:tcp:9101-9101"
       } &&
       {
         for name, rule in aws_vpc_security_group_egress_rule.internal : name =>

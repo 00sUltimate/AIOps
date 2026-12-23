@@ -378,3 +378,34 @@ run "reject_unknown_exporter" {
 
   expect_failures = [var.exporter_images]
 }
+
+run "cadvisor_tags_both_hosts" {
+  command = plan
+
+  module {
+    source = "../modules/storage"
+  }
+
+  variables {
+    images = {
+      postgres  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pgbouncer = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+    cadvisor = {
+      cadvisor = {
+        image   = "gcr.io/cadvisor/cadvisor@sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        port    = 9101
+        options = ""
+        args    = "--port=9101"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_instance.postgres[0].tags == tomap({ Name = "aiops-postgres", MetricsRole = "postgres", MetricsTargets = "cadvisor:9101" }) &&
+      aws_instance.pgbouncer[0].tags == tomap({ Name = "aiops-pgbouncer", MetricsRole = "pgbouncer", MetricsTargets = "cadvisor:9101" })
+    )
+    error_message = "Both storage hosts must be tagged as cAdvisor targets."
+  }
+}

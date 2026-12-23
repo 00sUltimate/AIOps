@@ -144,3 +144,34 @@ run "reject_unknown_host_exporter" {
 
   expect_failures = [var.host_exporter_images]
 }
+
+# 태그는 수집기의 이름과 포트로 만든다. Storage와 모니터링의 태그는 각 모듈 테스트가 확인한다.
+run "cadvisor_on_every_docker_host" {
+  command = plan
+
+  variables {
+    cadvisor_image_digest = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+    data_replicas         = ["postgres", "redis", "mongodb"]
+    observability_images = {
+      prometheus   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      alertmanager = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      grafana      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+    core_image_digest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  }
+
+  assert {
+    condition = alltrue([
+      for host in [
+        module.redis[0], module.nginx[0], module.mongodb[0], module.core[0],
+        module.postgres_replica[0], module.redis_replica[0], module.mongodb_replica[0],
+      ] : host.wiring.exporters["cadvisor"].port == 9101
+    ])
+    error_message = "Every container host must run cAdvisor on 9101."
+  }
+
+  assert {
+    condition     = module.storage.exporters == { postgres = ["cadvisor"], pgbouncer = ["cadvisor"] }
+    error_message = "Both storage hosts must run cAdvisor."
+  }
+}
