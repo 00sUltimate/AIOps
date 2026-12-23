@@ -240,7 +240,7 @@ variable "was_log_store_capped_bytes" {
 
 variable "fluentd_image_digest" {
   type        = string
-  description = "ECR digest of tripadvisor/fluentd, run as a log forwarder sidecar in reviewed WAS releases. It writes the WAS logs to MongoDB instead of CloudWatch. Needs was_log_store_enabled, and MONGO_LOG_USER and MONGO_LOG_PASSWORD in was_secret_name. Null keeps CloudWatch. Changing it rolls the WAS tasks."
+  description = "ECR digest of tripadvisor/fluentd, run as a log forwarder sidecar in reviewed WAS releases. It writes the WAS logs to MongoDB. Needs was_log_store_enabled, and MONGO_LOG_USER and MONGO_LOG_PASSWORD in was_secret_name. Null keeps the WAS logs only on the host, in size-limited json-file. Changing it rolls the WAS tasks."
   default     = null
 
   validation {

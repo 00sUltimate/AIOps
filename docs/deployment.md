@@ -113,7 +113,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 1. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.nginx[0]`과 `app_to_nginx_*` · `nginx_to_*` 규칙 생성, WAS 작업 정의 교체를 확인한다. 직접 규칙 삭제나 PgBouncer · PostgreSQL · Redis EC2 교체가 있으면 승인하지 않는다. 이 단계에서 WAS가 롤백되어도 직접 경로가 살아 있어 중단되지 않는다.
 2. WAS가 Nginx 경로로 안정됐는지 확인한다.
    - DB: ECS 서비스가 새 작업 정의 리비전으로 실행 중이고 `/healthz`가 200이어야 한다. 배포 워크플로의 배포 후 확인이 둘 다 검사하며, 롤백됐으면 리비전 불일치로 실패한다.
-   - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 CloudWatch Logs `/ecs/<name>-was`의 새 태스크 스트림에 `failed, falling back to source` 경고가 없어야 한다. 새 태스크의 첫 호출은 연결을 맺다가 경고를 한 번 남길 수 있으니, 이어진 호출에서도 나오면 실패로 본다.
+   - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 새 태스크의 [WAS 로그](#was-로그-확인)에 `failed, falling back to source` 경고가 없어야 한다. 새 태스크의 첫 호출은 연결을 맺다가 경고를 한 번 남길 수 있으니, 이어진 호출에서도 나오면 실패로 본다.
 3. `nginx_exclusive = true`를 넣고 적용한다. 계획은 `module.common`의 `app_to_pgbouncer` · `app_to_postgres` · `app_to_redis` 규칙 삭제(ingress · egress 합쳐 6개)뿐이어야 한다.
 
 되돌리기는 역순이다. 먼저 `nginx_exclusive = false`를 적용해 직접 규칙을 되살리고, 다음에 `nginx_image_digest = null`을 적용한다. `nginx_exclusive = true`인 채로 다이제스트를 null로 바꾸면 plan이 실패하므로 순서를 건너뛸 수 없다.
@@ -146,13 +146,20 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 - **상한 변경**: `was_log_store_capped_bytes`를 바꾸면 MongoDB EC2만 교체된다. 줄이면 넘치는 오래된 로그가 지워진다.
 - **끄기**: `was_log_store_enabled = false`를 적용하면 두 EC2가 다시 교체되고 같은 중단이 생긴다. 이미 만든 계정과 `app_logs` 컬렉션은 MongoDB에 남는다. `nginx_image_digest`나 `mongodb_image_digest`를 null로 바꾸려면 먼저 끄거나 같은 적용에서 끈다. 전달기를 붙였으면 `fluentd_image_digest`를 먼저 null로 적용한다.
 
+### WAS 로그 확인
+
+- 전달기를 켠 배포(`fluentd_image_digest` 지정): MongoDB `aiops.app_logs`. 코어의 로그 조회 도구가 읽는 곳이다.
+- 켜지 않은 배포: 태스크가 실행된 호스트의 컨테이너 로그(`docker logs`)뿐이다. 파일은 10MB 3개까지만 남고, 호스트가 교체되면 함께 사라진다. 멈춘 태스크의 로그는 ECS 에이전트가 컨테이너를 정리하는 약 3시간 뒤에 지워진다.
+
+이 변경을 적용하면 남아 있던 CloudWatch 로그 그룹 `/ecs/<name>-was`가 그 안의 로그와 함께 지워지고, `awslogs`를 쓰는 사이드카 이전 작업 정의로는 롤백할 수 없다. 첫 적용에는 배포 키에 로그 그룹 조회 · 삭제 권한이 아직 필요하다.
+
 ### 로그 전달기
 
-`fluentd_image_digest`를 넣으면 WAS 태스크에 Fluentd 컨테이너(FireLens)가 붙고, WAS 로그가 CloudWatch 대신 위 경로로 간다. null이면 지금처럼 CloudWatch에 쓴다. 실제 AWS에서 검증하지 않았다.
+`fluentd_image_digest`를 넣으면 WAS 태스크에 Fluentd 컨테이너(FireLens)가 붙고, WAS 로그가 위 경로로 간다. null이면 [호스트에만 남는다](#was-로그-확인). 실제 AWS에서 검증하지 않았다.
 
 - **선행 조건**: `was_log_store_enabled = true`가 이미 적용돼 있어야 한다. `aiops/was` 시크릿(다른 이름은 `was_secret_name`)에 `aiops/data`와 같은 값의 `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD`를 **먼저** 넣는다. 없으면 새 태스크가 뜨지 못한다. ECR `tripadvisor/fluentd`에 이미지를 게시하고, 배포 키에 그 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`를 준다.
 - **적용**: 값을 넣거나 바꾸거나 빼면 WAS 태스크가 순차 교체된다. **Nginx가 교체되는 적용과 함께 하지 않는다.** 새 태스크가 실패하면 ECS가 삭제된 옛 Nginx 주소를 쓰는 작업 정의로 되돌리기 때문이다.
-- **로그 위치**: 붙인 뒤의 WAS 로그는 MongoDB `aiops.app_logs`에 있다. CloudWatch `/ecs/<name>-was`에는 롤백된 옛 태스크만 쓴다. 전달기 자신의 로그는 호스트의 `docker logs`로 본다.
+- **로그 위치**: 붙인 뒤의 WAS 로그는 [MongoDB에 있다](#was-로그-확인). 전달기 자신의 로그는 호스트의 `docker logs`로 본다.
 - **메모리**: 태스크 메모리는 864 MiB(전달기 상한 160 MiB 포함)다. `t3.small`의 등록 메모리 1894 MiB에서 cAdvisor 몫 128 MiB를 뺀 자리에 태스크 2개가 들어가게 잡았다. 1894는 배포 전 추정값이므로, 배포 후 `aws ecs describe-container-instances`의 `registeredResources` 중 `MEMORY`로 확인한다.
 
 ### PostgreSQL 복제본
@@ -309,12 +316,12 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 | `JWT_SECRET` | 백엔드가 요구하는 32바이트 이상의 임의 서명 키 |
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
 
-- 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀, 로그 스트림 쓰기를 담당한다. 배포 키에 시크릿 메타데이터, IAM 및 로그 그룹 조회가 필요하다. 또 전용 실행 역할과 인라인 정책, 로그 그룹 및 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
+- 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀을 담당한다. 배포 키에 시크릿 메타데이터와 IAM 조회가 필요하다. 또 전용 실행 역할과 인라인 정책, 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
 - 최초 기동은 `primary` 호스트 그룹의 온디맨드 EC2 한 대에서 태스크 1개를 실행한다. `scale-out` 그룹은 0대로 시작한다. 평시에는 호스트, 태스크, 가용 영역이 모두 하나라 이중화가 없다. 태스크의 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 승인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
 - 태스크 수 1은 서비스를 만들 때만 적용되고 이후 값은 Terraform이 무시한다. 오토 스케일링의 최대치 4도 처음 만들 때만 적용되고, 코어가 올린 값을 Terraform이 되돌리지 않는다. 승인을 기다리는 동안 태스크 수 · 최대치나 `scale-out` 호스트 수가 바뀌면 계획 지문이 달라져 적용이 멈출 수 있다. 그때는 계획부터 다시 실행한다.
 - 호스트(`t3.small`) 한 대에는 태스크가 최대 2개 들어간다(ENI 3개 중 1개는 호스트용). 첫 태스크는 `primary`, 나머지는 거의 모두 `scale-out`에 배정되므로 오토 스케일링의 최대치는 6까지만 올린다. `scale-out` 최대 3대의 6자리 중 하나를 배포용으로 비워 두는 값이고, 코어에는 이 대수에서 계산한 `AIOPS_ECS_MAX_COUNT`로 전달된다. 그 이상이 필요하면 `modules/compute/workers.tf`의 호스트 최대 대수를 먼저 고쳐 수동 계획으로 적용한다. 콘솔에서 바꾼 최소 · 최대 대수는 다음 적용이 되돌린다.
 - 빈자리가 적으면 배포가 새 태스크를 조금씩만 띄운다. 옛 태스크의 등록 해제 지연(따로 설정하지 않아 기본 300초)과 새 호스트의 기동을 거듭 기다리므로, 릴리스가 Terraform의 서비스 업데이트 대기 한도(기본 20분)를 넘어 실패로 끝날 수 있다(실측 아님). 이때도 ECS의 배포 자체는 계속 진행된다.
-- 기동 실패 시 ECS 서비스 이벤트와 CloudWatch Logs의 `/ecs/<name>-was`를 확인한다. 로그 보관 기간은 7일이다. 실제 데이터와 토큰은 공유하지 않는다.
+- 기동 실패 시 ECS 서비스 이벤트와 [WAS 로그](#was-로그-확인)를 확인한다. 실제 데이터와 토큰은 공유하지 않는다.
 
 ### WAS 호스트의 확장과 스팟
 
@@ -408,7 +415,7 @@ aws ecs describe-tasks --region ap-northeast-2 --cluster <name>-was --tasks $(aw
 ```
 
 - **ECS 배포 도중 실패** 시 기존 배포 회로 차단기가 직전 완료 버전으로 복구를 시도한다. 최초 배포에는 돌아갈 완료 버전이 없을 수 있다. ECS 서비스 이벤트, 중지된 태스크 사유와 대상 그룹 상태를 확인한다. 이전 버전이 정상 응답해도 목표 리비전과 다르면 검사를 실패시킨다.
-- **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, WAS 로그(CloudWatch Logs `/ecs/<name>-was`)를 확인한다.
+- **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, [WAS 로그](#was-로그-확인)를 확인한다.
 - **이전 버전 복원** 시 정상 작동했던 태그와 다이제스트가 ECR에 남아 있는지 확인하고 그 두 값을 복원하는 PR을 만든다. 첫 릴리스를 단순 취소해 null로 만들면 런타임을 제거하는 계획이 될 수 있다. 병합 후 수동 실행에서 계획을 확인하고 팀원의 승인을 받는다.
 
 배포 시나리오를 실제 AWS에서 검증할 때는 테스트용 환경에서 정상 릴리스, 의도한 상태 검사 실패, 이전 버전 복구, Git과 실제 배포 버전 일치 순서로 결과를 남긴다.

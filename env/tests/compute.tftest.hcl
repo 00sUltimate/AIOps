@@ -19,10 +19,6 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::123456789012:role/aiops-was-execution" }
   }
 
-  mock_resource "aws_cloudwatch_log_group" {
-    defaults = { arn = "arn:aws:logs:ap-northeast-2:123456789012:log-group:/ecs/aiops-was" }
-  }
-
   mock_resource "aws_lb_listener" {
     defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:listener/app/aiops-was/0123456789abcdef/0123456789abcdef" }
   }
@@ -335,8 +331,9 @@ run "deploy_existing_was" {
       aws_ecs_task_definition.app[0].execution_role_arn == aws_iam_role.was_execution[0].arn &&
       aws_ecs_task_definition.app[0].memory == "768" &&
       aws_ecs_service.app[0].health_check_grace_period_seconds == 180 &&
-      aws_cloudwatch_log_group.was[0].retention_in_days == 7 &&
-      one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).logConfiguration.logDriver == "awslogs" &&
+      one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).logConfiguration ==
+      { logDriver = "json-file", options = { max-size = "10m", max-file = "3" } } &&
+      alltrue([for a in flatten([for s in jsondecode(aws_iam_role_policy.was_execution[0].policy).Statement : s.Action]) : !startswith(a, "logs:")]) &&
       one(one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment).name == "SERVER_PORT" &&
       toset([for s in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).secrets : s.name]) ==
       toset(["DB_URL", "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "DATA_GO_KR_SERVICE_KEY"]) &&
@@ -355,7 +352,7 @@ run "deploy_existing_was" {
   }
 }
 
-# 전달기가 없을 때 컨테이너가 하나이고 awslogs를 쓰는 것은 위 deploy_existing_was가 확인한다.
+# 전달기가 없을 때 컨테이너가 하나이고 json-file을 쓰는 것은 위 deploy_existing_was가 확인한다.
 run "log_forwarder_sidecar" {
   module {
     source = "../modules/compute"
@@ -722,7 +719,7 @@ run "no_cadvisor_leaves_ecs_hosts_unchanged" {
   # 한 바이트라도 달라지면 launch template 새 버전이 생긴다.
   assert {
     condition = alltrue([for host in aws_launch_template.ecs_host :
-      base64decode(host.user_data) == "#!/bin/bash\necho 'ECS_CLUSTER=aiops-was' >> /etc/ecs/ecs.config\necho 'ECS_AWSVPC_BLOCK_IMDS=true' >> /etc/ecs/ecs.config\n" &&
+      base64decode(host.user_data) == "#!/bin/bash\necho 'ECS_CLUSTER=aiops-was' >> /etc/ecs/ecs.config\necho 'ECS_AWSVPC_BLOCK_IMDS=true' >> /etc/ecs/ecs.config" &&
       one(host.tag_specifications).tags == tomap({ Name = "aiops-ecs-host" })
     ])
     error_message = "Without cAdvisor the ECS hosts must keep their user data and tags."

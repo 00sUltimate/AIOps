@@ -131,7 +131,7 @@ variable "was_log_forwarder" {
     mongo_host   = string
     mongo_db     = string
   })
-  description = "tripadvisor/fluentd digest and MongoDB target of the log forwarder sidecar added to reviewed WAS releases, which reads MONGO_LOG_USER and MONGO_LOG_PASSWORD from the WAS secret. Null keeps the awslogs driver."
+  description = "tripadvisor/fluentd digest and MongoDB target of the log forwarder sidecar added to reviewed WAS releases, which reads MONGO_LOG_USER and MONGO_LOG_PASSWORD from the WAS secret. Null keeps the json-file driver, so the logs stay on the host."
   default     = null
 }
 

@@ -88,7 +88,6 @@ resource "aws_launch_template" "ecs_host" {
     "#!/bin/bash",
     "echo 'ECS_CLUSTER=${aws_ecs_cluster.app[0].name}' >> /etc/ecs/ecs.config",
     "echo 'ECS_AWSVPC_BLOCK_IMDS=true' >> /etc/ecs/ecs.config",
-    local.reviewed_was ? "echo 'ECS_ENABLE_AWSLOGS_EXECUTIONROLE_OVERRIDE=true' >> /etc/ecs/ecs.config\n" : "",
     ], [
     for name, exporter in var.cadvisor : templatefile("${path.module}/cadvisor.sh.tftpl", {
       name = name
