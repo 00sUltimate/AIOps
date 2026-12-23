@@ -318,21 +318,11 @@ run "reject_replica_without_nginx" {
   expect_failures = [var.data_replicas]
 }
 
-run "reject_unwired_replica" {
-  command = plan
-
-  variables {
-    data_replicas = ["postgres", "mongodb"]
-  }
-
-  expect_failures = [var.data_replicas]
-}
-
 run "reject_unknown_replica" {
   command = plan
 
   variables {
-    data_replicas = ["postgresql"]
+    data_replicas = ["postgres", "postgresql"]
   }
 
   expect_failures = [var.data_replicas]

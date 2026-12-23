@@ -29,8 +29,8 @@
 - 코어 EC2에는 지표 수집기가 없어 EC2나 코어가 멈춰도 알림이 오지 않는다.
 - `core_llm`이 null이면 LLM을 부르지 않고 모든 판단을 `NO_ACTION`으로 기록한다.
 - WAS 배포를 켜지 않았으면 ECS 대상과 권한 없이 뜬다. WAS를 켜면 코어 EC2가 교체된다.
-- `data_replicas`에 넣은 계층은 코어가 복제본 대기 노드의 ASG 이름(`AIOPS_ASG_NAMES`, `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME`)과 그 ASG의 원하는 수를 바꿀 권한(`autoscaling:SetDesiredCapacity`)을 받는다. 이름이 비어 있는 계층의 조정은 코어가 막고 기록한다. 목록을 바꾸면 코어 EC2가 교체된다.
-- 코어는 0대를 1대로 늘리기만 한다. 다시 0대로 줄이는 것은 사람이 한다([PostgreSQL](deployment.md#postgresql-복제본) · [Redis](deployment.md#redis-복제본)).
+- `data_replicas`에 넣은 계층은 코어가 복제본 대기 노드의 ASG 이름(`AIOPS_ASG_NAMES`, `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME`)과 그 ASG의 원하는 수를 바꿀 권한(`autoscaling:SetDesiredCapacity`)을 받는다. 이름이 비어 있는 계층의 조정은 코어가 막고 기록한다. 목록을 바꾸면 코어 EC2가 교체된다.
+- 코어는 `AUTO`에서 복제본 노드를 0대에서 1대로 늘리고, 최신 코어(AIOps-Agent `24ec62f` 이후)는 한가한 상태가 이어지면 다시 0대로 내릴 수 있다. 그 계층의 축소 후보 알림이 울리고 축소 규칙(두 노드의 CPU 합 등)을 모두 만족할 때만 내리며, 사람이 올려 둔 노드도 대상이다. 옛 코어는 늘리기만 한다. 사람이 직접 내리는 방법은 계층별 절에 있다([PostgreSQL](deployment.md#postgresql-복제본) · [Redis](deployment.md#redis-복제본) · [MongoDB](deployment.md#mongodb-비투표-멤버)).
 - `autoscaling:UpdateAutoScalingGroup` · `autoscaling:TerminateInstanceInAutoScalingGroup` · `ec2:RebootInstances` 권한은 주지 않는다. 코어가 복제본 노드의 재부팅을 실행하려 하면 IAM이 거부한다.
 
 ## 확인
