@@ -55,10 +55,11 @@ nginx_exclusive = false
 # 부팅이 실패해 준비 게이트가 멈추면 값을 1 올려 다시 적용한다. Nginx EC2만 교체된다.
 nginx_boot_generation = 0
 
-# 복제본 대기 노드를 둘 데이터 계층. "postgres"와 "redis"를 받는다.
+# 복제본 대기 노드를 둘 데이터 계층. "postgres", "redis", "mongodb"를 받는다.
 # postgres는 storage_images와 nginx_image_digest가 필요하고, 켜고 끌 때 Nginx가 교체되어 WAS의 DB · Redis 경로가 끊긴다.
-# redis는 redis_image_digest가 필요하고 복제만 한다(읽기 부하는 줄지 않는다). docs/deployment.md의 복제본 절 참고.
-# data_replicas = ["postgres", "redis"]
+# redis는 redis_image_digest가, mongodb는 mongodb_image_digest가 필요하고 둘 다 복제만 한다(읽기 부하는 줄지 않는다).
+# docs/deployment.md의 PostgreSQL 복제본 · Redis 복제본 · MongoDB 비투표 멤버 절 참고.
+# data_replicas = ["postgres", "redis", "mongodb"]
 data_replicas = []
 
 # ECR의 tripadvisor/mongodb에 게시된 이미지 다이제스트. null이면 MongoDB EC2 · 데이터 볼륨 · 보안 그룹을 만들지 않는다. README의 MongoDB 절 참고.

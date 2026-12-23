@@ -7,6 +7,7 @@ locals {
   # 코어가 대수를 조정할 수 있는 복제본 대기 노드 그룹이다. 계층 이름은 코어의 환경 변수 이름에 들어간다.
   data_replica_asg_names = {
     for tier, name in {
+      mongodb  = one(module.mongodb_replica[*].asg_name)
       postgres = one(module.postgres_replica[*].asg_name)
       redis    = one(module.redis_replica[*].asg_name)
     } : tier => name if name != null

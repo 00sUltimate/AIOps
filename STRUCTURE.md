@@ -33,6 +33,7 @@ AIOps/
 │   ├── backend.tf                 # Terraform S3 backend 선언
 │   ├── core.tf                    # 코어 호스트·조치 권한·Alertmanager 웹훅 연결
 │   ├── main.tf                    # 하위 모듈 호출·연결
+│   ├── mongodb_replica.tf         # MongoDB 비투표 멤버 대기 노드
 │   ├── postgres_replica.tf        # PostgreSQL 복제본 대기 노드
 │   ├── redis_replica.tf           # Redis 복제본 대기 노드
 │   ├── outputs.tf                 # 네트워크·공통 보안·Compute·Storage·Observability·코어 출력
@@ -43,6 +44,7 @@ AIOps/
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
 │   │   ├── container_host.tftest.hcl # 컨테이너 호스트·스팟 대기 노드 테스트
 │   │   ├── core.tftest.hcl         # 코어의 배선·조치 권한·켜짐 조건 테스트
+│   │   ├── mongodb_replica.tftest.hcl # MongoDB 비투표 멤버 대기 노드·코어 조정 권한 테스트
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   │   ├── observability.tftest.hcl # 모니터링 호스트의 이미지·권한·게시 주소 테스트
 │   │   ├── postgres_replica.tftest.hcl # 복제본 대기 노드·읽기 경로·코어 조정 권한 테스트

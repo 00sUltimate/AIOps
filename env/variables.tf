@@ -153,13 +153,13 @@ variable "nginx_boot_generation" {
 
 variable "data_replicas" {
   type        = set(string)
-  description = "Data tiers that get a standby replica node (0 to 1, starting at 0). Each tier adds its replication rule and the core permission to scale that node. postgres also adds the Nginx read port 5433 and the WAS DB_READ_URL, and needs storage_images and nginx_image_digest. redis needs redis_image_digest and serves no reads."
+  description = "Data tiers that get a standby replica node (0 to 1, starting at 0). Each tier adds its replication rule and the core permission to scale that node. postgres also adds the Nginx read port 5433 and the WAS DB_READ_URL, and needs storage_images and nginx_image_digest. redis needs redis_image_digest and mongodb needs mongodb_image_digest; neither serves reads."
   default     = []
   nullable    = false
 
   validation {
-    condition     = length(setsubtract(var.data_replicas, ["postgres", "redis"])) == 0
-    error_message = "data_replicas only accepts postgres and redis."
+    condition     = length(setsubtract(var.data_replicas, ["postgres", "redis", "mongodb"])) == 0
+    error_message = "data_replicas only accepts postgres, redis and mongodb."
   }
 
   validation {
@@ -170,6 +170,11 @@ variable "data_replicas" {
   validation {
     condition     = !contains(var.data_replicas, "redis") || var.redis_image_digest != null
     error_message = "The redis replica needs redis_image_digest, because it runs the image of the primary and copies it."
+  }
+
+  validation {
+    condition     = !contains(var.data_replicas, "mongodb") || var.mongodb_image_digest != null
+    error_message = "The mongodb replica needs mongodb_image_digest, because it runs the image of the primary and joins its replica set."
   }
 }
 
