@@ -26,6 +26,13 @@ def destroy_mode():
     return value == "true"
 
 
+def declared_variables(directory="env"):
+    # Terraform 은 선언되지 않은 tfvars 키를 경고만 하고 넘긴다 (#78).
+    # shortcut: 줄 첫머리의 선언만 센다(terraform fmt 기준). /* */ 와 heredoc 안 줄 첫머리의 선언도 세므로, 이를 쓰게 되면 HCL 파서가 필요하다.
+    return {name for path in Path(directory).glob("*.tf")
+            for name in re.findall(r'^variable\s+"([^"]+)"', path.read_text(encoding="utf-8"), re.MULTILINE)}
+
+
 def stable_plan(plan):
     # 계획 시각은 승인 대기 중에 바뀐다.
     stable = {k: v for k, v in plan.items() if k != "timestamp"}
@@ -116,8 +123,13 @@ def main(mode):
     region = "ap-northeast-2"
     raw_config = required("TFVARS_JSON")
     config = json.loads(raw_config)
+    if not isinstance(config, dict):
+        raise SystemExit("TFVARS_JSON must be a JSON object.")
     if config.get("aws_account_id") != account or config.get("region") != region:
         raise SystemExit("Check the project account and Seoul region in TFVARS_JSON.")
+    unknown = sorted(set(config) - declared_variables())
+    if unknown:  # public 로그라 키 이름만 남긴다.
+        raise SystemExit(f"TFVARS_JSON has keys not declared in env/*.tf: {unknown}")
     release = json.loads(Path("env/was-release.auto.tfvars.json").read_text())["was_release"]
     check_release(config, release)
     backend = [

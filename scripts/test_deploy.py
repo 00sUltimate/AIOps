@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -99,7 +100,7 @@ class ReviewTests(unittest.TestCase):
         with patch.dict("os.environ", env), patch.object(deploy, "terraform", terraform), \
                 patch.object(deploy.subprocess, "check_output", gh), \
                 patch.object(deploy, "verify", lambda compute: calls.append(("verify",))), \
-                contextlib.redirect_stdout(out):
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 deploy.main(mode)
             except SystemExit as error:
@@ -120,6 +121,47 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(str(error), "Plan changed. Start a new review.")
         self.assertIn(line, output)
         self.assertNotIn("apply", [c[0] for c in calls])
+
+    def test_rejects_undeclared_inputs(self):
+        config = dict(json.loads(self.tfvars), observability_enabled="fake-secret-1", redis_image_digset="fake-secret-2")
+        for mode, destroy in [("plan", "false"), ("apply", "false"), ("plan", "true"), ("apply", "true")]:
+            with self.subTest(mode=mode, destroy=destroy):
+                extra = {"TFVARS_JSON": json.dumps(config), "DESTROY": destroy}
+                output, calls, error = self.run_main(mode, self.digest, extra)
+                self.assertEqual(str(error), "TFVARS_JSON has keys not declared in env/*.tf: "
+                                             "['observability_enabled', 'redis_image_digset']")
+                self.assertEqual(calls, [])
+                # public 로그라 키 이름만 남고 값은 남지 않아야 한다.
+                self.assertNotIn("fake-secret", output)
+
+    def test_accepts_inputs_declared_in_any_env_file(self):
+        # variables.tf 밖의 선언을 놓치면 정상 입력이 거부된다.
+        config = dict(json.loads(self.tfvars), mongodb_ha=None, postgres_ha=None, redis_ha=None)
+        _, calls, error = self.run_main("plan", "", {"TFVARS_JSON": json.dumps(config)})
+        self.assertIsNone(error)
+        self.assertIn("plan", [c[0] for c in calls])
+
+    def test_every_example_input_is_declared(self):
+        # 주석 처리된 키도 운영자가 켜서 넣는 입력이라 함께 본다. 들여 쓴 중첩 속성은 제외한다.
+        example = Path("env/terraform.tfvars.example").read_text(encoding="utf-8")
+        keys = set(re.findall(r"^(?:# ?)?([a-z_0-9]+)\s*=", example, re.MULTILINE))
+        self.assertIn("aws_account_id", keys)
+        self.assertEqual(keys - deploy.declared_variables(), set())
+
+    def test_rejects_non_object_input(self):
+        for raw in ('["fake-secret"]', '"fake-secret"', "null"):
+            with self.subTest(raw):
+                output, calls, error = self.run_main("plan", "", {"TFVARS_JSON": raw})
+                self.assertEqual(str(error), "TFVARS_JSON must be a JSON object.")
+                self.assertEqual(calls, [])
+                self.assertNotIn("fake-secret", output)
+
+    def test_commented_declaration_does_not_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "a.tf").write_text(
+                'variable "live" {}\n# variable "hash" {}\n// variable "slash" {}\n'
+                'variable "multi" {\n  description = "variable \\"quoted\\""\n}\n', encoding="utf-8")
+            self.assertEqual(deploy.declared_variables(directory), {"live", "multi"})
 
     def test_destroy_plan(self):
         for extra, destroy in [({}, False), ({"DESTROY": ""}, False), ({"DESTROY": "false"}, False),
