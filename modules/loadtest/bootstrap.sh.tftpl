@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+# 기존 storage 준비 확인 스크립트와 동일한 콘솔 표식을 사용한다.
+exec >>/var/log/aiops-storage.log 2>&1
+mark() { echo "AIOPS-STORAGE loadtest $*" >/dev/console; }
+phase=ssm
+trap '[ $? -eq 0 ] || mark FAIL "$phase"' EXIT
+mark START
+systemctl enable --now amazon-ssm-agent
+systemctl is-active --quiet amazon-ssm-agent
+
+phase=download
+version=v2.4.0
+archive="k6-$version-linux-amd64"
+sha=5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
+tmp=$(mktemp -d)
+curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+  --connect-timeout 10 --max-time 120 \
+  "https://github.com/grafana/k6/releases/download/$version/$archive.tar.gz" -o "$tmp/k6.tar.gz"
+phase=install
+printf '%s  %s\n' "$sha" "$tmp/k6.tar.gz" | sha256sum --check -
+tar -xzf "$tmp/k6.tar.gz" -C "$tmp" "$archive/k6"
+install -m 0755 "$tmp/$archive/k6" /usr/local/bin/k6
+rm -rf -- "$tmp"
+
+phase=verify
+install -d /opt/aiops-loadtest
+cat > /opt/aiops-loadtest/health.js <<'K6_SCRIPT'
+${health_script}
+K6_SCRIPT
+/usr/local/bin/k6 version | tee /dev/console | grep -F "k6 $version "
+/usr/local/bin/k6 inspect --env BASE_URL=http://127.0.0.1 /opt/aiops-loadtest/health.js >/dev/null
+mark READY
