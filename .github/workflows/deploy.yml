@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Apply after approval in aiops-apply
+        description: Apply the plan in the same run (no approval step)
         type: boolean
         default: false
         required: true

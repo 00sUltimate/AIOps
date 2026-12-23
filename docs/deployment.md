@@ -2,7 +2,7 @@
 
 ## AWS 인증과 승인
 
-`deploy.yml`은 IAM 사용자 하나의 정적 액세스 키로 AWS에 인증한다. plan과 apply 작업이 같은 키를 쓰므로 두 단계의 AWS 권한은 같다. 이전의 "plan은 읽기 전용 역할" 분리는 없고, plan 단계도 apply와 같은 변경 권한을 가진다. 두 작업의 구분은 GitHub 환경의 승인 규칙이 맡는다. PR 검사는 이 키를 사용하지 않는다.
+`deploy.yml`은 IAM 사용자 하나의 정적 액세스 키로 AWS에 인증한다. plan과 apply 작업이 같은 키를 쓰므로 두 단계의 AWS 권한은 같다. 이전의 "plan은 읽기 전용 역할" 분리는 없고, plan 단계도 apply와 같은 변경 권한을 가진다. 두 작업은 GitHub 환경이 다를 뿐이며, `aiops-apply`에는 승인 단계를 두지 않는다. PR 검사는 이 키를 사용하지 않는다.
 
 필요한 값은 다음과 같다.
 
@@ -13,9 +13,9 @@
 | Variable | `PROJECT_ACCOUNT`, `STATE_BUCKET`, `LOCK_TABLE` | 배포 계정, 상태 버킷, 잠금 테이블 |
 | Environment | `aiops-plan`, `aiops-apply` | 각각 plan, apply 작업이 사용 |
 
-키는 **환경 secret**으로 `aiops-plan`과 `aiops-apply`에 각각 등록한다. 그러면 환경의 브랜치 규칙과 승인 규칙을 통과한 작업만 키를 읽는다. 저장소 수준 secret에 두면 다음이 가능해진다.
+키는 **환경 secret**으로 `aiops-plan`과 `aiops-apply`에 각각 등록한다. 그러면 환경의 브랜치 규칙을 통과한 작업만 키를 읽는다. 저장소 수준 secret에 두면 다음이 가능해진다.
 
-- 승인 규칙이 없는 plan 작업도 키를 쓴다.
+- 환경을 지정하지 않은 작업도 키를 쓴다.
 - 저장소 쓰기 권한자가 같은 저장소 브랜치의 PR에서 워크플로를 고쳐 키를 읽을 수 있다.
 
 개인 CSV나 개인 사용자 키는 Secrets에 복사하지 않는다. 이 배포 전용 IAM 사용자의 키만 쓴다. `role-session-name`이 없어졌으므로 CloudTrail에서 plan과 apply, 실행 단위가 모두 같은 IAM 사용자로 기록된다. 실행 구분은 GitHub Actions 실행 기록으로 한다.
@@ -27,9 +27,9 @@
 - bootstrap 몫: 상태 버킷의 설정과 정책, `bootstrap/` 아래 상태 객체, 잠금 테이블, `aiops-*` 역할 관리와 `aiops-*` 정책의 조건부 연결, OIDC 공급자. 세부는 [bootstrap 문서](bootstrap.md)의 권한 표.
 - env 몫: EC2, ELB, Auto Scaling, ECS, ECR, Route 53, 로그 등 관리 대상 리소스의 변경과 `aiops/terraform.tfstate`의 읽기·쓰기.
 
-따라서 승인 없는 plan 작업도 이 전체 권한을 쓴다. env 배포 키가 bootstrap 상태 객체도 읽고 쓸 수 있다. 정적 키를 쓰는 동안 plan 단계의 읽기 전용 분리는 없다.
+따라서 plan 작업도 이 전체 권한을 쓴다. env 배포 키가 bootstrap 상태 객체도 읽고 쓸 수 있다. 정적 키를 쓰는 동안 plan 단계의 읽기 전용 분리는 없다.
 
-1. AIOps의 Settings → Environments에서 `aiops-plan`, `aiops-apply`를 만든다. **두 환경 모두** 배포 가능 브랜치를 `main`으로 제한하고 태그를 허용하지 않는다. apply에는 필수 승인자와 관리자 우회 금지를 설정한다. 자기 승인은 막지 않으므로 실행한 사람이 스스로 승인할 수 있고, 이 경우 승인이 다른 사람의 검토를 보장하지 않는다. main에도 PR 리뷰와 CI 성공을 요구한다. 이 보호가 없으면 환경 이름만으로 브랜치를 보장할 수 없으므로 키를 등록하지 않는다.
+1. AIOps의 Settings → Environments에서 `aiops-plan`, `aiops-apply`를 만든다. **두 환경 모두** 배포 가능 브랜치를 `main`으로 제한하고 태그를 허용하지 않는다. `aiops-apply`에는 필수 승인자를 설정하지 않아도 되며, apply를 선택해 실행하면 plan 뒤에 바로 적용한다. main에도 PR 리뷰와 CI 성공을 요구한다. 이 보호가 없으면 환경 이름만으로 브랜치를 보장할 수 없으므로 키를 등록하지 않는다.
 2. AWS 관리자가 배포용 IAM 사용자와 정책을 검토해 준비한다. plan이 변경 권한을 함께 가지므로 정책은 관리할 리소스의 변경과 지정한 EC2 역할의 PassRole 등 필요한 권한으로 한정하고, 조직 관리 권한은 포함하지 않는다. 정책 연결은 `aiops-*` 이름의 정책이나 지정한 AWS 관리형 정책으로 조건을 건 경우만 허용한다. 이 정책은 계정별 검토가 필요하므로 자동 생성하지 않는다.
 3. 키를 위 환경 secret에 등록한다. 주기적으로 교체하며 키가 등록된 모든 곳(`aiops-bootstrap`, `aiops-plan`, `aiops-apply`, 저장소 수준에 뒀다면 그곳도)을 함께 바꾼다. 유출이 의심되면 IAM에서 즉시 키를 비활성화한다.
 
@@ -110,7 +110,7 @@ bootstrap의 `github_actions` 입력으로 만드는 GitHub OIDC 역할(`aiops-t
 
 직접 규칙 제거는 별도 적용으로 나눈다. 새 태스크가 Nginx 경로에서 실패하면 ECS가 직접 주소를 쓰는 옛 작업 정의로 롤백하는데, Terraform은 롤백된 서비스도 안정된 것으로 볼 수 있어 같은 적용에서 규칙을 지우면 돌아온 태스크가 DB를 잃는다.
 
-1. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.nginx[0]`과 `app_to_nginx_*` · `nginx_to_*` 규칙 생성, WAS 작업 정의 교체를 확인한다. 직접 규칙 삭제나 PgBouncer · PostgreSQL · Redis EC2 교체가 있으면 승인하지 않는다. 이 단계에서 WAS가 롤백되어도 직접 경로가 살아 있어 중단되지 않는다.
+1. `TFVARS_JSON`에 `nginx_image_digest`를 넣고 적용한다. 계획에서 `module.nginx[0]`과 `app_to_nginx_*` · `nginx_to_*` 규칙 생성, WAS 작업 정의 교체를 확인한다. 직접 규칙 삭제나 PgBouncer · PostgreSQL · Redis EC2 교체가 있으면 적용하지 않는다. 이 단계에서 WAS가 롤백되어도 직접 경로가 살아 있어 중단되지 않는다.
 2. WAS가 Nginx 경로로 안정됐는지 확인한다.
    - DB: ECS 서비스가 새 작업 정의 리비전으로 실행 중이고 `/healthz`가 200이어야 한다. 배포 워크플로의 배포 후 확인이 둘 다 검사하며, 롤백됐으면 리비전 불일치로 실패한다.
    - Redis: 앱은 Redis 없이도 `/healthz`에 200을 돌려주므로 로그로 확인한다. `GET /api/v1/places`(목록 캐시 사용)를 두 번 호출한 뒤 새 태스크의 [WAS 로그](#was-로그-확인)에 `failed, falling back to source` 경고가 없어야 한다. 새 태스크의 첫 호출은 연결을 맺다가 경고를 한 번 남길 수 있으니, 이어진 호출에서도 나오면 실패로 본다.
@@ -139,7 +139,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
    - `27017`이 없는 옛 Nginx 이미지로 켜면 준비 확인이 `FAIL ready`로 끝난다. 옛 Nginx는 이미 삭제됐고 WAS는 새 주소로 갱신되지 않으므로, 고쳐서 다시 적용할 때까지 DB · Redis가 끊긴다.
    - 로그 적재를 지원하지 않는 옛 MongoDB 이미지로 켜도 `FAIL ready`로 끝난다. 지원하는 이미지의 다이제스트로 바꿔 다시 적용한다.
 3. `TFVARS_JSON`에 새 `nginx_image_digest` · `mongodb_image_digest`와 `was_log_store_enabled = true`를 함께 넣어 한 번에 적용한다. 나눠 적용하면 교체와 중단이 두 번 일어난다. 상한을 바꾸려면 `was_log_store_capped_bytes`(바이트)도 넣는다. 1MiB(`1048576`) 이상이고 `mongodb_data_volume_size_gib`의 절반 이하여야 하며, 아니면 plan이 실패한다.
-4. 계획에서 `app_to_nginx_mongodb` · `nginx_to_mongodb` 규칙 생성(ingress · egress 합쳐 4개), MongoDB · Nginx EC2 교체, WAS 작업 정의 교체를 확인한다. MongoDB 데이터 볼륨이나 네트워크 인터페이스의 교체 · 삭제가 있으면 승인하지 않는다. `data_replicas`에 `mongodb`가 있으면 새 `mongodb_image_digest`로 instance refresh가 떠 있는 멤버도 교체한다.
+4. 계획에서 `app_to_nginx_mongodb` · `nginx_to_mongodb` 규칙 생성(ingress · egress 합쳐 4개), MongoDB · Nginx EC2 교체, WAS 작업 정의 교체를 확인한다. MongoDB 데이터 볼륨이나 네트워크 인터페이스의 교체 · 삭제가 있으면 적용하지 않는다. `data_replicas`에 `mongodb`가 있으면 새 `mongodb_image_digest`로 instance refresh가 떠 있는 멤버도 교체한다.
 5. 적용 뒤 [Nginx 전환](#nginx-전환)의 2번과 같은 방법으로 WAS의 DB · Redis 경로를 확인한다. 전달기를 붙이기 전까지 로그 경로 자체(Nginx → MongoDB 연결, 계정 인증)는 확인되지 않는다.
 
 - **MongoDB만 부팅에 실패한 경우**: Nginx는 MongoDB의 준비를 기다리지 않으므로 WAS의 DB · Redis 경로는 돌아온다. 원인을 고치고 `mongodb_boot_generation`을 1 올려 다시 적용한다.
@@ -168,7 +168,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 1. `5433`을 여는 DockerSource의 nginx 이미지를 ECR에 게시하고 `nginx_image_digest`를 그 다이제스트로 바꾼다. `5433`이 없는 옛 이미지로 3번을 적용하면 Nginx 준비 확인이 `FAIL ready`로 끝나 적용이 실패하고, 옛 Nginx는 이미 지워져 WAS가 DB · Redis를 잃는다.
 2. 읽기 분리가 든 WAS 릴리스를 배포한다. 그 전의 릴리스는 `DB_READ_URL`을 무시하고 모두 `DB_URL`로 접속한다.
-3. `TFVARS_JSON`에 `data_replicas = ["postgres"]`를 넣고 적용한다. 계획에서 `module.postgres_replica[0]`, `app_to_nginx_postgres_read` · `postgres_to_postgres` 규칙 생성, Nginx EC2 · WAS 작업 정의(코어를 켰으면 코어 EC2도) 교체를 확인한다. **Nginx가 교체되는 동안 WAS의 DB · Redis 경로가 끊긴다**([위 표](#nginx-전환)). 1번의 다이제스트 변경과 한 번에 적용하면 중단도 한 번이다. PostgreSQL · PgBouncer · Redis EC2 교체가 있으면 승인하지 않는다.
+3. `TFVARS_JSON`에 `data_replicas = ["postgres"]`를 넣고 적용한다. 계획에서 `module.postgres_replica[0]`, `app_to_nginx_postgres_read` · `postgres_to_postgres` 규칙 생성, Nginx EC2 · WAS 작업 정의(코어를 켰으면 코어 EC2도) 교체를 확인한다. **Nginx가 교체되는 동안 WAS의 DB · Redis 경로가 끊긴다**([위 표](#nginx-전환)). 1번의 다이제스트 변경과 한 번에 적용하면 중단도 한 번이다. PostgreSQL · PgBouncer · Redis EC2 교체가 있으면 적용하지 않는다.
 4. 노드를 띄운다. 코어가 `AUTO`면 정책에 따라 스스로 올리고, 직접 하려면 아래를 실행한다.
 
    - 코어가 올리려면 `core_llm`과 `storage_exporter_images`의 `postgres` · `node`가 필요하다. `core_llm`이 null이면 모든 판단이 `NO_ACTION`이고, 연결 수 · 락 알림은 `postgres`, CPU 알림은 `node` 지표가 없으면 나지 않는다.
@@ -195,7 +195,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 `data_replicas`에 `redis`를 넣으면 복제본 대기 노드(0대로 시작), `redis → redis` 6379 규칙, 코어의 조정 권한이 생긴다. 구성은 [README](../README.md#redis-복제본-대기-노드)에 있다. 이 절의 동작은 실제 AWS에서 검증하지 않았다.
 
 1. `redis_image_digest`는 `REDIS_PRIMARY_HOST`를 지원하는 DockerSource의 redis 이미지여야 한다. 옛 이미지면 노드가 복제본이 아니라 빈 primary로 뜨고 준비 확인은 통과한다. 다이제스트를 바꾸면 Redis EC2가 교체되고, Nginx를 켠 구성에서는 Nginx도 교체된다([위 표](#nginx-전환)).
-2. `TFVARS_JSON`의 `data_replicas`에 `redis`를 추가해 적용한다(PostgreSQL도 쓰면 `["postgres", "redis"]`). 계획에서 `module.redis_replica[0]`, `redis_to_redis` 규칙 생성, 코어를 켰으면 코어 EC2 교체를 확인한다. Redis · Nginx EC2나 WAS 작업 정의의 교체가 있으면 승인하지 않는다(같은 적용에서 다이제스트를 바꾼 경우는 제외).
+2. `TFVARS_JSON`의 `data_replicas`에 `redis`를 추가해 적용한다(PostgreSQL도 쓰면 `["postgres", "redis"]`). 계획에서 `module.redis_replica[0]`, `redis_to_redis` 규칙 생성, 코어를 켰으면 코어 EC2 교체를 확인한다. Redis · Nginx EC2나 WAS 작업 정의의 교체가 있으면 적용하지 않는다(같은 적용에서 다이제스트를 바꾼 경우는 제외).
 3. 노드를 띄운다. 코어가 `AUTO`면 정책에 따라 스스로 올리고, 직접 하려면 아래를 실행한다.
 
    ```bash
@@ -223,7 +223,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 `data_replicas`에 `mongodb`를 넣으면 두 번째 멤버의 대기 노드(0대로 시작), `mongodb → mongodb` 27017 규칙, 코어의 조정 권한이 생긴다. 구성은 [README](../README.md#mongodb-비투표-멤버-대기-노드)에 있다. 이 절의 동작은 실제 AWS에서 검증하지 않았다.
 
 1. `mongodb_image_digest`는 `MONGO_PRIMARY_ADDR`를 지원하는 DockerSource의 mongodb 이미지여야 한다. 옛 이미지면 노드가 합류하지 않은 채 뜨고 준비 확인은 통과한다. 다이제스트를 바꾸면 MongoDB EC2가 교체되고 그동안 MongoDB가 중단된다.
-2. `TFVARS_JSON`의 `data_replicas`에 `mongodb`를 추가해 적용한다. 시크릿에 새로 넣을 키는 없다. 계획에서 `module.mongodb_replica[0]`, `mongodb_to_mongodb` 규칙 생성, 코어를 켰으면 코어 EC2 교체를 확인한다. MongoDB EC2나 데이터 볼륨의 교체가 있으면 승인하지 않는다(같은 적용에서 다이제스트를 바꿔 EC2만 교체되는 경우는 제외).
+2. `TFVARS_JSON`의 `data_replicas`에 `mongodb`를 추가해 적용한다. 시크릿에 새로 넣을 키는 없다. 계획에서 `module.mongodb_replica[0]`, `mongodb_to_mongodb` 규칙 생성, 코어를 켰으면 코어 EC2 교체를 확인한다. MongoDB EC2나 데이터 볼륨의 교체가 있으면 적용하지 않는다(같은 적용에서 다이제스트를 바꿔 EC2만 교체되는 경우는 제외).
 3. 노드를 띄운다. 코어가 `AUTO`면 정책에 따라 스스로 올리고, 직접 하려면 아래를 실행한다.
 
    ```bash
@@ -265,13 +265,13 @@ Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_im
 
 1. 상태 버킷과 잠금 테이블, 위 정적 키 secret을 먼저 준비한다. GitHub Actions 저장소 Variables에 `PROJECT_ACCOUNT`(12자리 문자열), `STATE_BUCKET`, `LOCK_TABLE`을 지정한다. Secret `TFVARS_JSON`에 검토한 환경 입력을 JSON 객체로 저장한다. 예제의 모든 환경 설정을 반영하고 `aws_account_id`, `region`은 반드시 명시한다. `env/*.tf`에 선언되지 않은 키가 있으면 계획 전에 키 이름을 알리고 실패한다. 운영 중인 설정을 일부 생략하면 기본값으로 되돌아갈 수 있다. 애플리케이션 비밀번호는 여기에 넣지 않는다.
 2. main에 병합한 뒤 **Actions → Reviewed infrastructure → Run workflow**에서 main을 선택한다. 기본값은 plan 전용이다. 상태 버킷, 테이블과 AWS 인증 정보는 자동으로 생성되지 않는다.
-3. 적용 시에는 같은 화면에서 apply를 선택한다. plan 단계가 생성한 요약과 해당 커밋의 코드, 변수 변경을 다른 팀원이 검토한다. 요약은 리소스 주소와 작업 목록만 표시한다. 생성·삭제 이유를 판단하기 어렵다면 승인하지 말고 신뢰할 수 있는 로컬 환경에서 동일한 구성으로 상세 계획을 확인한다.
-4. GitHub의 `aiops-apply` 환경 승인 후 다시 계획한다. 시각 필드를 제외한 JSON 계획과 백엔드 설정의 SHA-256, main 커밋을 대조한다. 순서에 의미가 없는 `relevant_attributes`는 정렬해서 계산한다. 두 작업 로그의 `Plan sections:` 줄에서 어느 구획의 해시가 달라졌는지 비교할 수 있다. 구획 해시는 실행 입력(`TFVARS_JSON`)을 키로 건 값이라 같은 입력을 받은 두 작업끼리만 비교할 수 있다. 일치하는 경우에만 방금 만든 계획 파일을 적용한다. 차이가 있거나 승인 규칙이 누락되면 중단한다. 자동으로 재승인하지 않는다.
+3. 적용 전에 apply를 끈 실행에서 plan 요약과 해당 커밋의 코드, 변수 변경을 검토한다. 적용 시에는 같은 화면에서 apply를 선택한다. 요약은 리소스 주소와 작업 목록만 표시한다. 생성·삭제 이유를 판단하기 어렵다면 적용하지 말고 신뢰할 수 있는 로컬 환경에서 동일한 구성으로 상세 계획을 확인한다.
+4. apply 작업은 승인 대기 없이 시작해 다시 계획한다. 시각 필드를 제외한 JSON 계획과 백엔드 설정의 SHA-256, main 커밋을 대조한다. 순서에 의미가 없는 `relevant_attributes`는 정렬해서 계산한다. 두 작업 로그의 `Plan sections:` 줄에서 어느 구획의 해시가 달라졌는지 비교할 수 있다. 구획 해시는 실행 입력(`TFVARS_JSON`)을 키로 건 값이라 같은 입력을 받은 두 작업끼리만 비교할 수 있다. 일치하는 경우에만 방금 만든 계획 파일을 적용한다. 차이가 있으면 중단한다. 자동으로 다시 시도하지 않는다. 이 대조는 같은 실행의 plan 작업과의 비교이며, 앞서 검토한 별도 실행과는 비교하지 않는다.
 5. 실행 중인 작업은 취소하지 않고 직렬 처리한다. 실패 시 원격 상태와 실제 변경 사항을 먼저 확인하고 새 계획을 만든다. 이전 상태 파일을 덮어쓰지 않는다.
 
 ### 전체 삭제
 
-같은 화면에서 destroy만 선택하면 `terraform plan -destroy`로 삭제 계획만 만들고 끝난다. 요약 제목에 `DESTROY`가 표시된다. destroy와 apply를 함께 선택하면 일반 적용과 같이 `aiops-apply` 승인 뒤 삭제 계획을 다시 만들고, 지문과 main 커밋이 일치할 때만 삭제한다. 삭제 뒤에는 배포 후 확인을 건너뛴다.
+같은 화면에서 destroy만 선택하면 `terraform plan -destroy`로 삭제 계획만 만들고 끝난다. 요약 제목에 `DESTROY`가 표시된다. destroy와 apply를 함께 선택하면 일반 적용과 같이 apply 작업이 삭제 계획을 다시 만들고, 지문과 main 커밋이 일치할 때만 삭제한다. 삭제 뒤에는 배포 후 확인을 건너뛴다.
 
 - 삭제 방지(`prevent_destroy`)가 걸린 리소스(`mongodb_ha`의 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
 - Storage의 PostgreSQL 데이터 볼륨과 `mongodb_image_digest`로 만든 MongoDB 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않고, 다시 적용해도 복원하지 않으므로 DB는 빈 상태로 새로 초기화된다.
@@ -297,7 +297,7 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 ```
 
 3. `env/was-release.auto.tfvars.json`은 로컬 Terraform도 자동으로 읽는다. 새 버전은 `was_release`를 `{"tag":"<전체 커밋 SHA>","digest":"sha256:<64자리 해시>"}`로 바꿔 PR을 올린다.
-4. main 병합만으로는 배포가 시작되지 않는다. 최초 배포와 HTTPS 전환, 새 버전 릴리스 모두 PR을 병합한 뒤 **Reviewed infrastructure** 워크플로를 `apply`로 수동 실행하고 `aiops-apply`에서 승인한다. 새 버전 릴리스의 계획에 ECS 태스크 정의 교체와 서비스 업데이트 외의 변경이 있으면 승인하지 않고, 그 변경을 따로 검토한다.
+4. main 병합만으로는 배포가 시작되지 않는다. 최초 배포와 HTTPS 전환, 새 버전 릴리스 모두 PR을 병합한 뒤 **Reviewed infrastructure** 워크플로를 `apply`를 끄고 수동 실행해 계획을 확인하고 `apply`를 켜 다시 실행한다. 새 버전 릴리스의 계획에 ECS 태스크 정의 교체와 서비스 업데이트 외의 변경이 있으면 적용하지 않고, 그 변경을 따로 검토한다.
 5. 이전 태스크 정의는 복구를 위해 남긴다. 롤백 보존 기간을 정한 후 미사용 리비전과 이미지 정리는 별도로 진행한다. 이전에 사용한 태그를 덮어쓰지 않는다.
 
 
@@ -317,8 +317,8 @@ if ($LASTEXITCODE -ne 0 -or $digest -ne $release.digest) { throw "WAS image mism
 | `DATA_GO_KR_SERVICE_KEY` | TourAPI 디코딩 인증키 |
 
 - 태스크 실행 역할은 지정한 시크릿 읽기와 이미지 풀을 담당한다. 배포 키에 시크릿 메타데이터와 IAM 조회가 필요하다. 또 전용 실행 역할과 인라인 정책, 리스너 규칙을 관리하고 해당 역할을 ECS에 전달할 수 있어야 한다. 개발자 PC의 `.env`를 복사하지 않는다.
-- 최초 기동은 `primary` 호스트 그룹의 온디맨드 EC2 한 대에서 태스크 1개를 실행한다. `scale-out` 그룹은 0대로 시작한다. 평시에는 호스트, 태스크, 가용 영역이 모두 하나라 이중화가 없다. 태스크의 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 승인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
-- 태스크 수 1은 서비스를 만들 때만 적용되고 이후 값은 Terraform이 무시한다. 오토 스케일링의 최대치 4도 처음 만들 때만 적용되고, 코어가 올린 값을 Terraform이 되돌리지 않는다. 승인을 기다리는 동안 태스크 수 · 최대치나 `scale-out` 호스트 수가 바뀌면 계획 지문이 달라져 적용이 멈출 수 있다. 그때는 계획부터 다시 실행한다.
+- 최초 기동은 `primary` 호스트 그룹의 온디맨드 EC2 한 대에서 태스크 1개를 실행한다. `scale-out` 그룹은 0대로 시작한다. 평시에는 호스트, 태스크, 가용 영역이 모두 하나라 이중화가 없다. 태스크의 초기값은 CPU 512 유닛, 메모리 768 MiB, 기동 유예 180초다. `was_https_enabled = false`로 먼저 배포할 때는 ACM과 Route 53 조회를 건너뛴다. 이 경우 main의 수동 계획을 확인하고 적용한 뒤 ALB DNS의 `GET /healthz`는 200, 일반 HTTP 요청은 404인지 확인한다.
+- 태스크 수 1은 서비스를 만들 때만 적용되고 이후 값은 Terraform이 무시한다. 오토 스케일링의 최대치 4도 처음 만들 때만 적용되고, 코어가 올린 값을 Terraform이 되돌리지 않는다. plan과 apply 작업 사이에 태스크 수 · 최대치나 `scale-out` 호스트 수가 바뀌면 계획 지문이 달라져 적용이 멈출 수 있다. 그때는 계획부터 다시 실행한다.
 - 호스트(`t3.small`) 한 대에는 태스크가 최대 2개 들어간다(ENI 3개 중 1개는 호스트용). 첫 태스크는 `primary`, 나머지는 거의 모두 `scale-out`에 배정되므로 오토 스케일링의 최대치는 6까지만 올린다. `scale-out` 최대 3대의 6자리 중 하나를 배포용으로 비워 두는 값이고, 코어에는 이 대수에서 계산한 `AIOPS_ECS_MAX_COUNT`로 전달된다. 그 이상이 필요하면 `modules/compute/workers.tf`의 호스트 최대 대수를 먼저 고쳐 수동 계획으로 적용한다. 콘솔에서 바꾼 최소 · 최대 대수는 다음 적용이 되돌린다.
 - 빈자리가 적으면 배포가 새 태스크를 조금씩만 띄운다. 옛 태스크의 등록 해제 지연(따로 설정하지 않아 기본 300초)과 새 호스트의 기동을 거듭 기다리므로, 릴리스가 Terraform의 서비스 업데이트 대기 한도(기본 20분)를 넘어 실패로 끝날 수 있다(실측 아님). 이때도 ECS의 배포 자체는 계속 진행된다.
 - 기동 실패 시 ECS 서비스 이벤트와 [WAS 로그](#was-로그-확인)를 확인한다. 실제 데이터와 토큰은 공유하지 않는다.
@@ -371,7 +371,7 @@ aws ecs describe-container-instances --region ap-northeast-2 --cluster <name>-wa
 
 1. 현재 Terraform은 하나의 배포 계정에서 ALB, 서울 리전 ECR과 ACM, Route 53 퍼블릭 호스팅 영역을 관리하거나 조회한다. 이 계정에서 `jihodoo.shop` 인증서가 `ISSUED`이고 호스팅 영역의 네임서버가 가비아 위임과 일치하는지 확인한다. 기존 A 레코드는 자동으로 덮어쓰지 않는다.
 2. `TFVARS_JSON`에서 `was_https_enabled`를 생략하거나 `true`로 지정해 main의 수동 계획을 실행한다. HTTPS 443 리스너와 HTTP 리다이렉트를 확인한다. `module.compute.aws_route53_record.was[0]`은 퍼블릭 영역에 생성되고 별칭 대상은 ALB의 DNS 이름과 ALB의 호스팅 영역 ID를 사용해야 한다. ACM 검증 CNAME과 가비아 네임서버는 유지한다.
-3. 승인 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP로 상태 검사 경로에 보내는 GET은 배포 후 확인(`scripts/verify.py`)이 ALB 주소로 쓰므로 301로 바꾸지 않고 그대로 WAS에 전달한다. 그 밖의 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
+3. 적용 후 `https://jihodoo.shop/healthz`를 확인한다. 검증 스크립트는 인증서 검사를 켠 채 DNS 반영을 고려해 최대 24회 재시도한다. HTTP로 상태 검사 경로에 보내는 GET은 배포 후 확인(`scripts/verify.py`)이 ALB 주소로 쓰므로 301로 바꾸지 않고 그대로 WAS에 전달한다. 그 밖의 HTTP 요청은 고정 도메인으로 301 응답을 반환한다.
 4. 전환에 문제가 생기면 인증서를 지우지 않고 `was_https_enabled`만 false로 되돌린 계획을 검토한다. 이때 HTTPS와 관리 대상 A Alias가 제거되어 외부 서비스 접근이 중단된다. ECS와 HTTP 상태 점검은 유지된다.
 
 ## 웹 정적 호스팅 (CloudFront)
@@ -416,6 +416,6 @@ aws ecs describe-tasks --region ap-northeast-2 --cluster <name>-was --tasks $(aw
 
 - **ECS 배포 도중 실패** 시 기존 배포 회로 차단기가 직전 완료 버전으로 복구를 시도한다. 최초 배포에는 돌아갈 완료 버전이 없을 수 있다. ECS 서비스 이벤트, 중지된 태스크 사유와 대상 그룹 상태를 확인한다. 이전 버전이 정상 응답해도 목표 리비전과 다르면 검사를 실패시킨다.
 - **배포 완료 후 HTTP 검사 실패** 시 워크플로는 실패로 끝난다. 이 검사만으로 자동 복구가 실행되지는 않는다. ALB, 상태 검사 경로, DB 의존성, [WAS 로그](#was-로그-확인)를 확인한다.
-- **이전 버전 복원** 시 정상 작동했던 태그와 다이제스트가 ECR에 남아 있는지 확인하고 그 두 값을 복원하는 PR을 만든다. 첫 릴리스를 단순 취소해 null로 만들면 런타임을 제거하는 계획이 될 수 있다. 병합 후 수동 실행에서 계획을 확인하고 팀원의 승인을 받는다.
+- **이전 버전 복원** 시 정상 작동했던 태그와 다이제스트가 ECR에 남아 있는지 확인하고 그 두 값을 복원하는 PR을 만든다. 첫 릴리스를 단순 취소해 null로 만들면 런타임을 제거하는 계획이 될 수 있다. 병합 후 `apply`를 끈 수동 실행에서 계획을 확인하고 적용한다.
 
 배포 시나리오를 실제 AWS에서 검증할 때는 테스트용 환경에서 정상 릴리스, 의도한 상태 검사 실패, 이전 버전 복구, Git과 실제 배포 버전 일치 순서로 결과를 남긴다.
