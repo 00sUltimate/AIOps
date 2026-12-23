@@ -79,7 +79,7 @@ class ReviewTests(unittest.TestCase):
     def run_main(self, mode, reviewed, extra=None):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        env = {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch",
+        env = {"GITHUB_REF": "refs/heads/main",
                "PROJECT_ACCOUNT": "123456789012", "TFVARS_JSON": self.tfvars,
                "STATE_BUCKET": "s", "LOCK_TABLE": "l", "GITHUB_SHA": "main-1", "REVIEWED_DIGEST": reviewed,
                "GITHUB_STEP_SUMMARY": f"{directory.name}/summary", "GITHUB_OUTPUT": f"{directory.name}/output",
@@ -148,8 +148,7 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn("apply", [c[0] for c in calls])
 
     def test_destroy_rejected(self):
-        cases = [({"DESTROY": "true", "GITHUB_EVENT_NAME": "push"}, "Destroy needs a manual run."),
-                 ({"DESTROY": "yes"}, "Set DESTROY to true or false."),
+        cases = [({"DESTROY": "yes"}, "Set DESTROY to true or false."),
                  ({"DESTROY": "True"}, "Set DESTROY to true or false.")]
         for extra, message in cases:
             for mode in ("plan", "apply"):
@@ -181,16 +180,14 @@ class ReleaseTests(unittest.TestCase):
     config = {"existing_ecr_repository_name": "tripadvisor/was-api", "app_health_path": "/healthz"}
     release = {"tag": "a" * 40, "digest": "sha256:" + "b" * 64}
 
-    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "pull_request"})
     def test_tracked_release(self):
         data = json.loads(Path("env/was-release.auto.tfvars.json").read_text())
         self.assertEqual(set(data), {"was_release"})
         deploy.check_release(self.config, data["was_release"])
 
-    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "push"})
     def test_only_versioned_backend_images(self):
         deploy.check_release(self.config, self.release)
-        for invalid in [None, dict(self.release, tag="latest"), dict(self.release, digest="stale")]:
+        for invalid in [dict(self.release, tag="latest"), dict(self.release, digest="stale")]:
             with self.assertRaises(SystemExit):
                 deploy.check_release(self.config, invalid)
         for invalid in [dict(self.config, app_image_tag="old"),
@@ -198,20 +195,6 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 deploy.check_release(invalid, self.release)
 
-    def test_automatic_scope(self):
-        def plan(address, actions):
-            return {"resource_changes": [{"address": address, "change": {"actions": actions}}]}
-
-        deploy.check_release_scope(plan("module.compute.aws_ecs_service.app[0]", ["update"]))
-        deploy.check_release_scope(plan("module.compute.aws_ecs_task_definition.app[0]", ["delete", "create"]))
-        for other in [plan("module.compute.aws_lb_listener.https[0]", ["create"]),
-                      plan("module.compute.aws_route53_record.was[0]", ["create"]),
-                      plan("module.network.aws_vpc.this", ["delete"]),
-                      plan("module.compute.aws_ecs_service.app[0]", ["delete", "create"])]:
-            with self.assertRaises(SystemExit):
-                deploy.check_release_scope(other)
-
-    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "workflow_dispatch"})
     def test_certificate_is_optional_and_explicit(self):
         deploy.check_release(self.config, self.release)
         deploy.check_release(dict(self.config, was_https_enabled=True), self.release)

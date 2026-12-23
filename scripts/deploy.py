@@ -90,8 +90,6 @@ def check_release(config, release):
     if not isinstance(secret, str) or not re.fullmatch(r"[a-zA-Z0-9/_+=.@-]{1,512}", secret):
         raise SystemExit("Use a Secrets Manager name for was_secret_name.")
     if release is None:
-        if os.environ.get("GITHUB_EVENT_NAME") == "push":
-            raise SystemExit("Automatic deployment needs a release.")
         return
     if (not isinstance(release, dict)
             or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(release.get("tag")))
@@ -103,25 +101,10 @@ def check_release(config, release):
         raise SystemExit("Check WAS release, repository, port, health path and null app_image_tag.")
 
 
-def check_release_scope(plan):
-    allowed = {
-        "module.compute.aws_ecs_task_definition.app[0]": [["delete", "create"], ["create", "delete"]],
-        "module.compute.aws_ecs_service.app[0]": [["update"]],
-    }
-    for resource in plan.get("resource_changes", []):
-        actions = resource["change"]["actions"]
-        if actions in (["no-op"], ["read"]):
-            continue
-        if actions not in allowed.get(resource["address"], []):
-            raise SystemExit("Non-release changes detected. Review them in a manual run.")
-
-
 def main(mode):
     if mode not in ("plan", "apply") or required("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("Only main can deploy.")
     destroy = destroy_mode()
-    if destroy and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-        raise SystemExit("Destroy needs a manual run.")
     if mode == "apply" or os.environ.get("REQUEST_APPLY") == "true":
         protection = subprocess.check_output(
             ["gh", "api", "repos/{owner}/{repo}/environments/aiops-apply"], text=True
@@ -152,8 +135,6 @@ def main(mode):
         terraform("plan", *(["-destroy"] if destroy else []), "-input=false", "-lock-timeout=2m", "-no-color",
                   f"-var-file={variables}", f"-out={saved}", capture=True)
         plan = json.loads(terraform("show", "-json", str(saved), capture=True))
-        if os.environ.get("GITHUB_EVENT_NAME") == "push":
-            check_release_scope(plan)
         digest = fingerprint(plan, backend)
         # plan · apply 작업 로그를 비교해 어느 구획이 달라졌는지 본다. 값 원문은 남기지 않는다.
         print("Plan sections: " + ", ".join(f"{k}={v}" for k, v in sections(plan, raw_config).items()), flush=True)
