@@ -83,4 +83,6 @@ def verify(compute):
     if compute.get("https_host"):
         check_health(compute["https_host"], compute["health_path"], https=True)
         print("Public HTTPS health check passed.")
-    print("Expected ECS revision is stable. ALB returned HTTP 200.")
+    service = response["services"][0]
+    print(f"Expected ECS revision is stable. ALB returned HTTP 200. Tasks: desired={service['desiredCount']} "
+          f"running={service['runningCount']} pending={service['pendingCount']}")

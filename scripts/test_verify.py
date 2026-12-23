@@ -81,6 +81,12 @@ class VerifyTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "not stable"):
                 check_service(data, "was:5")
 
+    def test_zero_desired_with_running_task_is_not_stable(self):
+        data = response("was:5")
+        data["services"][0]["desiredCount"] = 0
+        with self.assertRaisesRegex(SystemExit, "not stable"):
+            check_service(data, "was:5")
+
     def test_missing_rollout_state_is_not_stable(self):
         data = response("was:5")
         del data["services"][0]["deployments"][0]["rolloutState"]
