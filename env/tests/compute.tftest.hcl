@@ -347,6 +347,12 @@ run "deploy_existing_was" {
     )
     error_message = "Only the ECS execution role should fetch the five required Spring settings at startup."
   }
+
+  # t3.small의 ECS 등록 메모리 추정값 1894MiB에서 cAdvisor 예약 128MiB를 뺀 안에 태스크 2개가 들어가야 한다.
+  assert {
+    condition     = 2 * tonumber(aws_ecs_task_definition.app[0].memory) <= 1894 - 128
+    error_message = "Two WAS tasks must fit one ECS host after the cAdvisor reservation."
+  }
 }
 
 run "db_url_from_terraform_pgbouncer" {
@@ -586,6 +592,64 @@ run "reject_changed_digest" {
   }
 
   expect_failures = [data.aws_ecr_image.app[0]]
+}
+
+run "cadvisor_on_ecs_hosts" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    existing_ecr_repository_name  = "tripadvisor/was-api"
+    app_image_tag                 = "temporary-was-v1"
+    monitoring_security_group_ids = ["sg-00000000000000003"]
+    cadvisor = {
+      cadvisor = { image = "gcr.io/cadvisor/cadvisor@sha256:5555", port = 9101, options = "--volume /sys:/sys:ro", args = "--port=9101" }
+    }
+  }
+
+  assert {
+    condition = length(aws_launch_template.ecs_host) == 2 && alltrue([for host in aws_launch_template.ecs_host :
+      one(host.tag_specifications).tags.MetricsRole == "ecs-host" &&
+      one(host.tag_specifications).tags.MetricsTargets == "cadvisor:9101" &&
+      strcontains(base64decode(host.user_data), "echo 'ECS_RESERVED_MEMORY=128' >> /etc/ecs/ecs.config") &&
+      strcontains(base64decode(host.user_data), "--security-opt no-new-privileges --volume /sys:/sys:ro gcr.io/cadvisor/cadvisor@sha256:5555 --port=9101\n") &&
+      strcontains(base64decode(host.user_data), "systemctl enable --now --no-block aiops-cadvisor-exporter.service")
+    ])
+    error_message = "Both ECS host groups must run cAdvisor and carry its metrics tags."
+  }
+
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.ecs_host_cadvisor) == 1 &&
+      aws_vpc_security_group_ingress_rule.ecs_host_cadvisor[0].referenced_security_group_id == "sg-00000000000000003" &&
+      aws_vpc_security_group_ingress_rule.ecs_host_cadvisor[0].cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.ecs_host_cadvisor[0].from_port == 9101 &&
+      aws_vpc_security_group_ingress_rule.ecs_host_cadvisor[0].to_port == 9101 &&
+      aws_vpc_security_group_egress_rule.monitoring_to_ecs_host_cadvisor[0].security_group_id == "sg-00000000000000003"
+    )
+    error_message = "Only the monitoring security group may reach cAdvisor on the ECS hosts."
+  }
+}
+
+run "no_cadvisor_leaves_ecs_hosts_unchanged" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "temporary-was-v1"
+  }
+
+  # 한 바이트라도 달라지면 launch template 새 버전이 생긴다.
+  assert {
+    condition = alltrue([for host in aws_launch_template.ecs_host :
+      base64decode(host.user_data) == "#!/bin/bash\necho 'ECS_CLUSTER=aiops-was' >> /etc/ecs/ecs.config\necho 'ECS_AWSVPC_BLOCK_IMDS=true' >> /etc/ecs/ecs.config\n" &&
+      one(host.tag_specifications).tags == tomap({ Name = "aiops-ecs-host" })
+    ])
+    error_message = "Without cAdvisor the ECS hosts must keep their user data and tags."
+  }
 }
 
 run "reject_https_without_reviewed_release" {

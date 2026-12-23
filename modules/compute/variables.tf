@@ -146,3 +146,22 @@ variable "was_db_read_url" {
     error_message = "was_db_read_url must be null or jdbc:postgresql://<host>:<port>/<database> without credentials or parameters."
   }
 }
+
+variable "cadvisor" {
+  type = map(object({
+    image   = string
+    port    = number
+    options = string
+    args    = string
+  }))
+  description = "cAdvisor unit of the ECS hosts, keyed \"cadvisor\". Empty runs none."
+  default     = {}
+  nullable    = false
+}
+
+variable "monitoring_security_group_ids" {
+  type        = list(string)
+  description = "Monitoring security group allowed to scrape cAdvisor on the ECS hosts. Empty creates no rule."
+  default     = []
+  nullable    = false
+}
