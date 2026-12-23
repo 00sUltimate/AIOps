@@ -404,6 +404,58 @@ run "temporary_was_ignores_db_url" {
   }
 }
 
+run "db_read_url_for_reviewed_was" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
+    expected_image_digest        = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    app_health_path              = "/healthz"
+    app_port                     = 8080
+    was_db_url                   = "jdbc:postgresql://10.42.3.40:6432/tripadvisor"
+    was_db_read_url              = "jdbc:postgresql://10.42.3.40:5433/tripadvisor"
+  }
+
+  assert {
+    condition = (
+      [for e in one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment : "${e.name}=${e.value}"] ==
+      ["SERVER_PORT=8080", "DB_URL=jdbc:postgresql://10.42.3.40:6432/tripadvisor", "DB_READ_URL=jdbc:postgresql://10.42.3.40:5433/tripadvisor"]
+    )
+    error_message = "The read address must reach the container as a plain DB_READ_URL."
+  }
+}
+
+run "temporary_was_ignores_db_read_url" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "temporary-was-v1"
+    was_db_read_url              = "jdbc:postgresql://10.42.3.40:5433/tripadvisor"
+  }
+
+  assert {
+    condition     = one(jsondecode(aws_ecs_task_definition.app[0].container_definitions)).environment[*].name == ["PORT"]
+    error_message = "An unreviewed WAS image must not receive the read address."
+  }
+}
+
+run "reject_db_read_url_with_parameters" {
+  command = plan
+  module {
+    source = "../modules/compute"
+  }
+  variables {
+    was_db_read_url = "jdbc:postgresql://10.42.3.40:5433/tripadvisor?sslmode=require"
+  }
+  expect_failures = [var.was_db_read_url]
+}
+
 run "reject_db_url_without_host" {
   command = plan
   module {

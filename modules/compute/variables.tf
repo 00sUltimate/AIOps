@@ -135,3 +135,14 @@ variable "was_db_direct_url" {
     error_message = "was_db_direct_url must be null or jdbc:postgresql://<host>:<port>/<database> without credentials or parameters."
   }
 }
+
+variable "was_db_read_url" {
+  type        = string
+  description = "JDBC URL passed as DB_READ_URL to reviewed WAS releases for read-only transactions. Null omits it."
+  default     = null
+
+  validation {
+    condition     = var.was_db_read_url == null ? true : can(regex("^jdbc:postgresql://[A-Za-z0-9.-]+:[0-9]{1,5}/[A-Za-z0-9_]+$", var.was_db_read_url))
+    error_message = "was_db_read_url must be null or jdbc:postgresql://<host>:<port>/<database> without credentials or parameters."
+  }
+}

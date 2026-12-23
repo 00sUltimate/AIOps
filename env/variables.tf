@@ -151,6 +151,23 @@ variable "nginx_boot_generation" {
   }
 }
 
+variable "data_replicas" {
+  type        = set(string)
+  description = "Data tiers that get a standby replica node (0 to 1, starting at 0). postgres adds the Nginx read port 5433, the WAS DB_READ_URL and the core permission to scale that node. Needs storage_images and nginx_image_digest."
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(setsubtract(var.data_replicas, ["postgres"])) == 0
+    error_message = "data_replicas only accepts postgres."
+  }
+
+  validation {
+    condition     = !contains(var.data_replicas, "postgres") || (var.storage_images != null && var.nginx_image_digest != null)
+    error_message = "The postgres replica needs both storage_images and nginx_image_digest, because it copies the primary and is read only through Nginx."
+  }
+}
+
 variable "mongodb_image_digest" {
   type        = string
   description = "ECR digest of tripadvisor/mongodb. Null skips the MongoDB host, its data volume and its security group. Returning to null deletes the volume after a snapshot."
@@ -382,7 +399,7 @@ variable "core_secret_name" {
 
 variable "core_mode" {
   type        = string
-  description = "OFF ignores alerts, DRY_RUN only records decisions, AUTO also changes the WAS service"
+  description = "OFF ignores alerts, DRY_RUN only records decisions, AUTO also changes the WAS service and the replica node count"
   default     = "DRY_RUN"
   nullable    = false
 
