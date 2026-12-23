@@ -241,7 +241,7 @@ nginx_boot_generation = 0
 | `27017` (`was_log_store_enabled = true`일 때) | MongoDB | 아직 없음 |
 
 - **보안 그룹**: Nginx는 WAS에서 오는 위 표의 포트와, 모니터링을 켰을 때 모니터링 EC2에서 오는 `9100` · `9113`만 받는다. 이미지의 상태 포트 `8081`은 호스트에서 수신하지만 여는 규칙이 없어 밖에서 닿지 않는다. WAS에서 PgBouncer · PostgreSQL · Redis로 직접 가는 규칙은 `nginx_exclusive = true`로 따로 적용할 때 없어진다.
-- **준비 확인**: 위 표의 포트를 수신하는지만 본다. DB가 잠깐 내려가 있어도 Nginx는 뜨지만, 업스트림 주소나 보안 그룹이 틀려도 `READY`가 된다. DB 경로의 오류는 WAS 태스크가 안정되지 않는 것으로 드러난다. Redis 경로의 오류는 드러나지 않는다. 앱이 Redis 실패를 무시하고 DB로 조회하므로 `/healthz`는 200이다. 그래서 전환 때 앱 로그로 따로 확인한다.
+- **준비 확인**: 위 표의 포트를 수신하는지만 본다. DB가 잠깐 내려가 있어도 Nginx는 뜨지만, 업스트림 주소나 보안 그룹이 틀려도 `READY`가 된다. 로그 적재를 켰을 때의 MongoDB 업스트림(`27017`)도 같아서, 틀려도 `READY`다. DB 경로의 오류는 WAS 태스크가 안정되지 않는 것으로 드러난다. Redis 경로의 오류는 드러나지 않는다. 앱이 Redis 실패를 무시하고 DB로 조회하므로 `/healthz`는 200이다. 그래서 전환 때 앱 로그로 따로 확인한다.
 - **단일 장애점과 교체**: Nginx가 멈추면 WAS는 DB와 Redis를 모두 잃는다. PgBouncer · PostgreSQL · Redis 중 하나만 교체돼도 업스트림 주소가 바뀌어 Nginx가, 이어서 WAS 태스크가 교체된다. 옛 Nginx를 먼저 지우므로 새 Nginx가 준비되고 WAS가 새 주소로 옮겨갈 때까지 중단된다. 즉 Nginx를 켠 뒤에는 Redis 교체도 캐시만의 문제가 아니라 DB 중단이 된다.
 - **전환**: 다이제스트 지정과 `nginx_exclusive = true`를 두 번으로 나눠 적용한다. WAS 배포가 롤백되면 옛 태스크가 직접 주소를 쓰기 때문이다. 순서와 선행 조건은 [배포 문서](docs/deployment.md#nginx-전환).
 
@@ -278,9 +278,9 @@ mongodb_boot_generation      = 0
 ```
 
 - **계정**: `data_secret_name` 시크릿(기본 `aiops/data`)의 `MONGO_*` 키에서 관리자 · 모니터 · 코어 계정과 keyFile을 읽는다. 키가 없거나 비어 있으면 부팅이 `FAIL secret`으로 끝나고, 사유는 부팅 로그에 키 이름으로 남는다. 코어 계정은 `aiops` DB에만 읽기 · 쓰기 권한을 가진다. 접속 주소는 `mongodb://<코어 계정>@<사설 주소>:27017/aiops`다.
-- **앱 로그 적재**: `was_log_store_enabled = true`면 `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD` 키도 읽어 `aiops.app_logs`에 넣기만 하는 계정과 크기 상한이 있는 컬렉션을 만든다. 상한은 `was_log_store_capped_bytes`(기본 5GiB)이고 넘으면 오래된 로그부터 지워진다. `nginx_image_digest`와 `mongodb_image_digest`가 모두 있어야 하며 아니면 plan이 실패한다. 켜는 순서와 중단 구간은 [배포 문서](docs/deployment.md#앱-로그-적재-경로).
+- **앱 로그 적재**: `was_log_store_enabled = true`면 `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD` 키도 읽어 `aiops.app_logs`에 넣기만 하는 계정과 크기 상한이 있는 컬렉션을 만든다. 상한은 `was_log_store_capped_bytes`(기본 5GiB, 1MiB 이상이고 데이터 볼륨의 절반 이하)이고 넘으면 오래된 로그부터 지워진다. `nginx_image_digest`와 `mongodb_image_digest`가 모두 있어야 하며 아니면 plan이 실패한다. 켜는 순서와 중단 구간은 [배포 문서](docs/deployment.md#앱-로그-적재-경로).
 - **비밀번호 교체**: 모니터 · 코어 · 로그 비밀번호는 시크릿을 바꾸고 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 관리자 비밀번호는 빈 볼륨에서 처음 뜰 때만 정해진다. 시크릿 값만 바꾸면 다음 부팅이 `FAIL ready`로 끝나므로 DB에서 먼저 바꾼다. 모니터 비밀번호를 시크릿에서 바꾸고 `mongodb_boot_generation`을 올리기 전에 MongoDB 컨테이너가 다시 시작되면(재부팅 · 컨테이너 재시작 · 크래시 뒤 자동 재시작) 수집기만 새 값을 받아 인증이 깨지고 그때부터 MongoDB 지표가 끊긴다.
-- **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 관리자 외의 계정(로그 적재를 켰으면 로그 컬렉션도)을 맞춰야 준비된 것으로 본다.
+- **준비 확인**: 이미지의 `rs-init.sh`가 EC2의 사설 IP로 replica set을 초기화하고(이미 됐으면 건너뛴다), 쓰기 가능한 PRIMARY를 찾아 관리자 외의 계정(로그 적재를 켰으면 로그 컬렉션도)을 맞춰야 준비된 것으로 본다. 로그 적재를 켰을 때 이미지가 이를 지원하지 않으면 준비 확인이 실패한다.
 - **보안 그룹**: 부팅용 80 · 443 egress를 열고, 모니터링을 켜면 모니터링 EC2에서 오는 지표 포트(9100 · 9216)를, 코어를 켜면 코어 EC2에서 오는 27017을, 로그 적재를 켜면 Nginx에서 오는 27017을 받는다. `data_replicas`에 `mongodb`를 넣으면 `mongodb` 보안 그룹끼리의 27017 ingress · egress가 더 생긴다.
 - **데이터와 주소**: 데이터는 별도 암호화 EBS 볼륨에 저장하고 사설 IP는 별도 네트워크 인터페이스에 고정한다. 둘 다 EC2가 교체돼도 남으므로 replica set이 같은 데이터와 멤버 주소로 다시 PRIMARY가 된다. 교체되는 동안에는 MongoDB가 중단된다.
 - **한계**: replica set은 등록된 멤버 주소로만 뜬다. `mongodb_image_digest`를 null로 되돌리면 볼륨과 인터페이스가 삭제되고 마지막 스냅샷만 남는다. 다시 켜면 빈 볼륨과 새 주소로 시작한다. 스냅샷을 복원하면 옛 주소가 등록돼 있어 멤버 주소를 직접 고쳐야 하고, 서브넷 변경으로 인터페이스가 교체될 때도 같다.

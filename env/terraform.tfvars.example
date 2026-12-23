@@ -74,6 +74,12 @@ mongodb_data_volume_size_gib = 20
 # 부팅이 실패했거나 계정 비밀번호를 바꿨으면 값을 1 올려 다시 적용한다. MongoDB EC2만 교체되고 데이터 볼륨은 유지된다.
 mongodb_boot_generation = 0
 
+# WAS 로그를 Nginx 27017을 거쳐 MongoDB의 aiops.app_logs에 쓰는 경로를 연다. nginx_image_digest와 mongodb_image_digest가 필요하다.
+# 켜고 끌 때 MongoDB와 Nginx가 교체되어 WAS의 DB · Redis 경로가 끊긴다. 시크릿 키와 순서는 docs/deployment.md의 앱 로그 적재 경로 절 참고.
+was_log_store_enabled = false
+# app_logs의 상한(바이트, 기본 5GiB). 1MiB 이상, mongodb_data_volume_size_gib의 절반 이하. 켠 뒤 바꾸면 MongoDB EC2가 교체되고, 줄이면 오래된 로그가 지워진다.
+was_log_store_capped_bytes = 5368709120
+
 # Redis · Nginx · MongoDB EC2의 지표 수집기 이미지 다이제스트 (공개 레지스트리). 빠지거나 null인 수집기는 띄우지 않는다.
 # 켜지 않은 EC2의 수집기는 무시한다. 넣거나 바꾸면 그 수집기가 도는 EC2가 교체된다. README의 지표 수집기 절 참고.
 # 순서대로 prom/node-exporter:v1.13.1, oliver006/redis_exporter:v1.99.0, nginx/nginx-prometheus-exporter:1.5.4, percona/mongodb_exporter:0.55.0.

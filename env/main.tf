@@ -202,11 +202,15 @@ module "mongodb" {
   }
   # 멤버 목록에 닿지 않는 2번째 멤버가 있으면 종료에 약 18초가 걸린다. 이미지 README가 40초를 요구한다.
   stop_timeout = 40
-  ready_command = join(" && ", [
-    "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
-    "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
-    "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
-  ])
+  ready_command = join(" && ", concat(
+    # 로그 적재를 모르는 옛 이미지는 설정을 무시하고 정상으로 뜨므로 여기서 실패시킨다.
+    var.was_log_store_enabled ? ["docker exec mongodb grep -q MONGO_LOG_CAPPED_BYTES /usr/local/bin/rs-init.sh"] : [],
+    [
+      "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
+      "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
+      "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
+    ],
+  ))
   boot_generation = var.mongodb_boot_generation
   exporters       = local.host_exporters["mongodb"]
 }

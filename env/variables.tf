@@ -222,13 +222,19 @@ variable "was_log_store_enabled" {
 
 variable "was_log_store_capped_bytes" {
   type        = number
-  description = "Size limit of the capped app_logs collection in bytes. The oldest logs are dropped beyond it. Keep it well below mongodb_data_volume_size_gib. Changing it replaces the MongoDB host while was_log_store_enabled is true."
+  description = "Size limit of the capped app_logs collection in bytes. The oldest logs are dropped beyond it. At least 1 MiB and, with was_log_store_enabled, at most half of mongodb_data_volume_size_gib. Changing it replaces the MongoDB host while was_log_store_enabled is true."
   default     = 5368709120
   nullable    = false
 
   validation {
-    condition     = var.was_log_store_capped_bytes >= 1 && floor(var.was_log_store_capped_bytes) == var.was_log_store_capped_bytes
-    error_message = "was_log_store_capped_bytes must be a positive integer."
+    condition     = var.was_log_store_capped_bytes >= 1048576 && floor(var.was_log_store_capped_bytes) == var.was_log_store_capped_bytes
+    error_message = "was_log_store_capped_bytes must be an integer of at least 1048576 (1 MiB)."
+  }
+
+  # 끈 상태에서는 보지 않는다. 작은 볼륨을 쓰는 기존 배포가 기본값 때문에 막히지 않게 한다.
+  validation {
+    condition     = !var.was_log_store_enabled || var.was_log_store_capped_bytes <= var.mongodb_data_volume_size_gib * pow(1024, 3) / 2
+    error_message = "was_log_store_capped_bytes must be at most half of mongodb_data_volume_size_gib, to leave room for the indexes and the core data."
   }
 }
 

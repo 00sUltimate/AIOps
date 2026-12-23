@@ -44,6 +44,8 @@ run "log_store_off_by_default" {
 
   variables {
     was_log_store_enabled = null
+    # 기본 상한이 절반을 넘는 볼륨이다. 끈 상태에서는 막지 않아야 한다.
+    mongodb_data_volume_size_gib = 8
   }
 
   assert {
@@ -65,9 +67,14 @@ run "log_store_off_by_default" {
           "MONGO_INITDB_ROOT_USERNAME", "MONGO_INITDB_ROOT_PASSWORD", "MONGO_MONITOR_USER", "MONGO_MONITOR_PASSWORD",
           "MONGO_CORE_USER", "MONGO_CORE_PASSWORD",
         ] : key => key
-      })
+      }) &&
+      module.mongodb[0].wiring.ready_command == join(" && ", [
+        "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
+        "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
+        "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
+      ])
     )
-    error_message = "Even with both images the log store must stay off: no rule, variable, secret key or port check may change."
+    error_message = "Even with both images the log store must stay off: no rule, variable, secret key or readiness check may change."
   }
 }
 
@@ -97,21 +104,42 @@ run "mongodb_creates_the_log_account" {
   }
 
   assert {
+    condition = module.mongodb[0].wiring.ready_command == join(" && ", [
+      "docker exec mongodb grep -q MONGO_LOG_CAPPED_BYTES /usr/local/bin/rs-init.sh",
+      "token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)",
+      "ip=$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/local-ipv4)",
+      "docker exec -e \"MONGO_RS_MEMBERS=$ip:27017\" mongodb rs-init.sh",
+    ])
+    error_message = "READY must fail on an image that ignores the log account, and still wait for rs-init.sh."
+  }
+
+  assert {
     condition     = !anytrue([for key in keys(module.mongodb_replica[0].wiring.secret_env) : startswith(key, "MONGO_LOG_")])
     error_message = "The replica must not receive the log account, because accounts arrive by replication."
   }
 }
 
+# 상한은 기본 볼륨(20GiB)의 정확히 절반이라 허용되는 가장 큰 값이다.
 run "log_store_size_limit" {
   command = plan
 
   variables {
-    was_log_store_capped_bytes = 1073741824
+    was_log_store_capped_bytes = 10737418240
   }
 
   assert {
-    condition     = module.mongodb[0].wiring.environment.MONGO_LOG_CAPPED_BYTES == "1073741824"
+    condition     = module.mongodb[0].wiring.environment.MONGO_LOG_CAPPED_BYTES == "10737418240"
     error_message = "was_log_store_capped_bytes must reach the MongoDB host."
+  }
+
+  # nginx_exclusive는 앱의 직접 규칙을 지우므로, 끈 상태에서 봐야 app → mongodb 규칙이 없다는 것이 드러난다.
+  assert {
+    condition = toset(module.common.internal_connections) == toset([
+      "alb_to_app", "app_to_pgbouncer", "app_to_postgres", "app_to_redis", "pgbouncer_to_postgres",
+      "app_to_nginx_pgbouncer", "app_to_nginx_postgres", "app_to_nginx_redis", "app_to_nginx_mongodb",
+      "nginx_to_pgbouncer", "nginx_to_postgres", "nginx_to_redis", "nginx_to_mongodb",
+    ])
+    error_message = "Without nginx_exclusive the log store must add only its two rules, never a direct one from the app to MongoDB."
   }
 }
 
@@ -192,11 +220,11 @@ run "reject_log_store_without_mongodb" {
   expect_failures = [var.was_log_store_enabled]
 }
 
-run "reject_empty_log_store" {
+run "reject_log_store_below_1_mib" {
   command = plan
 
   variables {
-    was_log_store_capped_bytes = 0
+    was_log_store_capped_bytes = 1048575
   }
 
   expect_failures = [var.was_log_store_capped_bytes]
@@ -206,7 +234,17 @@ run "reject_fractional_log_store_size" {
   command = plan
 
   variables {
-    was_log_store_capped_bytes = 1.5
+    was_log_store_capped_bytes = 1048576.5
+  }
+
+  expect_failures = [var.was_log_store_capped_bytes]
+}
+
+run "reject_log_store_above_half_the_volume" {
+  command = plan
+
+  variables {
+    was_log_store_capped_bytes = 10737418241
   }
 
   expect_failures = [var.was_log_store_capped_bytes]

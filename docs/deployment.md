@@ -137,10 +137,10 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 1. `aiops/data` 시크릿(다른 이름은 `data_secret_name`)에 `MONGO_LOG_USER`와 `MONGO_LOG_PASSWORD`를 비어 있지 않은 문자열로 넣는다(줄바꿈 금지). 사용자 이름은 `MONGO_CORE_USER`와 달라야 한다. 키가 없으면 MongoDB 부팅이 `FAIL secret`으로 끝난다.
 2. 로그 적재를 지원하는 DockerSource의 nginx · mongodb 이미지를 게시하고 다이제스트를 확인한다.
    - `27017`이 없는 옛 Nginx 이미지로 켜면 준비 확인이 `FAIL ready`로 끝난다. 옛 Nginx는 이미 삭제됐고 WAS는 새 주소로 갱신되지 않으므로, 고쳐서 다시 적용할 때까지 DB · Redis가 끊긴다.
-   - 옛 MongoDB 이미지는 로그 설정을 무시하고 정상으로 뜬다. 적용은 성공하지만 계정과 컬렉션이 없다.
-3. `TFVARS_JSON`에 새 `nginx_image_digest` · `mongodb_image_digest`와 `was_log_store_enabled = true`를 함께 넣어 한 번에 적용한다. 나눠 적용하면 교체와 중단이 두 번 일어난다. 상한을 바꾸려면 `was_log_store_capped_bytes`(바이트)도 넣는다. 인덱스와 다른 데이터가 쓸 자리를 남기도록 `mongodb_data_volume_size_gib`보다 충분히 작게 둔다.
-4. 계획에서 `app_to_nginx_mongodb` · `nginx_to_mongodb` 규칙 생성(ingress · egress 합쳐 4개), MongoDB · Nginx EC2 교체, WAS 작업 정의 교체를 확인한다. MongoDB 데이터 볼륨이나 네트워크 인터페이스의 교체 · 삭제가 있으면 승인하지 않는다.
-5. 적용 뒤 [Nginx 전환](#nginx-전환)의 2번과 같은 방법으로 WAS의 DB · Redis 경로를 확인한다.
+   - 로그 적재를 지원하지 않는 옛 MongoDB 이미지로 켜도 `FAIL ready`로 끝난다. 지원하는 이미지의 다이제스트로 바꿔 다시 적용한다.
+3. `TFVARS_JSON`에 새 `nginx_image_digest` · `mongodb_image_digest`와 `was_log_store_enabled = true`를 함께 넣어 한 번에 적용한다. 나눠 적용하면 교체와 중단이 두 번 일어난다. 상한을 바꾸려면 `was_log_store_capped_bytes`(바이트)도 넣는다. 1MiB(`1048576`) 이상이고 `mongodb_data_volume_size_gib`의 절반 이하여야 하며, 아니면 plan이 실패한다.
+4. 계획에서 `app_to_nginx_mongodb` · `nginx_to_mongodb` 규칙 생성(ingress · egress 합쳐 4개), MongoDB · Nginx EC2 교체, WAS 작업 정의 교체를 확인한다. MongoDB 데이터 볼륨이나 네트워크 인터페이스의 교체 · 삭제가 있으면 승인하지 않는다. `data_replicas`에 `mongodb`가 있으면 새 `mongodb_image_digest`로 instance refresh가 떠 있는 멤버도 교체한다.
+5. 적용 뒤 [Nginx 전환](#nginx-전환)의 2번과 같은 방법으로 WAS의 DB · Redis 경로를 확인한다. 전달기를 붙이기 전까지 로그 경로 자체(Nginx → MongoDB 연결, 계정 인증)는 확인되지 않는다.
 
 - **MongoDB만 부팅에 실패한 경우**: Nginx는 MongoDB의 준비를 기다리지 않으므로 WAS의 DB · Redis 경로는 돌아온다. 원인을 고치고 `mongodb_boot_generation`을 1 올려 다시 적용한다.
 - **상한 변경**: `was_log_store_capped_bytes`를 바꾸면 MongoDB EC2만 교체된다. 줄이면 넘치는 오래된 로그가 지워진다.

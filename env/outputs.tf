@@ -48,7 +48,7 @@ output "redis" {
 }
 
 output "nginx" {
-  description = "Private address of the single entry to the data tier (6432, 5432, 6379, and 5433 with a PostgreSQL replica), null while disabled"
+  description = "Private address of the single entry to the data tier (6432, 5432, 6379, 5433 with a PostgreSQL replica, and 27017 with was_log_store_enabled), null while disabled"
   value       = local.nginx_host
 }
 
