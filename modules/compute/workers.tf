@@ -34,6 +34,27 @@ resource "aws_vpc_security_group_egress_rule" "ecs_host_https" {
   to_port           = 443
 }
 
+# 모니터링이 있을 때만 만든다. ID는 첫 적용에서 알 수 없어 목록 길이로 개수를 정한다.
+resource "aws_vpc_security_group_ingress_rule" "ecs_host_cadvisor" {
+  count = local.deploy_app ? length(var.monitoring_security_group_ids) : 0
+
+  security_group_id            = aws_security_group.ecs_host[0].id
+  referenced_security_group_id = var.monitoring_security_group_ids[count.index]
+  ip_protocol                  = "tcp"
+  from_port                    = 9101
+  to_port                      = 9101
+}
+
+resource "aws_vpc_security_group_egress_rule" "monitoring_to_ecs_host_cadvisor" {
+  count = local.deploy_app ? length(var.monitoring_security_group_ids) : 0
+
+  security_group_id            = var.monitoring_security_group_ids[count.index]
+  referenced_security_group_id = aws_security_group.ecs_host[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 9101
+  to_port                      = 9101
+}
+
 resource "aws_launch_template" "ecs_host" {
   for_each = local.deploy_app ? local.worker_groups : {}
 
@@ -62,16 +83,25 @@ resource "aws_launch_template" "ecs_host" {
     http_tokens = "required"
   }
 
-  user_data = base64encode(join("\n", [
+  # cAdvisor가 없으면 덧붙는 것이 없어 user data와 태그가 그대로다.
+  user_data = base64encode(join("\n", concat([
     "#!/bin/bash",
     "echo 'ECS_CLUSTER=${aws_ecs_cluster.app[0].name}' >> /etc/ecs/ecs.config",
     "echo 'ECS_AWSVPC_BLOCK_IMDS=true' >> /etc/ecs/ecs.config",
     local.reviewed_was ? "echo 'ECS_ENABLE_AWSLOGS_EXECUTIONROLE_OVERRIDE=true' >> /etc/ecs/ecs.config\n" : "",
-  ]))
+    ], [
+    for name, exporter in var.cadvisor : templatefile("${path.module}/cadvisor.sh.tftpl", {
+      name = name
+      run  = "${exporter.options} ${exporter.image} ${exporter.args}"
+    })
+  ])))
 
   tag_specifications {
     resource_type = "instance"
-    tags          = merge(var.tags, { Name = "${var.name}-ecs-host" })
+    tags = merge(var.tags, { Name = "${var.name}-ecs-host" }, length(var.cadvisor) == 0 ? {} : {
+      MetricsRole    = "ecs-host"
+      MetricsTargets = join(" ", [for name, exporter in var.cadvisor : "${name}:${exporter.port}"])
+    })
   }
 
   tags = var.tags
