@@ -15,14 +15,6 @@ data "aws_region" "was" {
   }
 }
 
-resource "aws_cloudwatch_log_group" "was" {
-  count = local.reviewed_was ? 1 : 0
-
-  name              = "/ecs/${var.name}-was"
-  retention_in_days = 7
-  tags              = var.tags
-}
-
 resource "aws_iam_role" "was_execution" {
   count = local.reviewed_was ? 1 : 0
 
@@ -60,11 +52,6 @@ resource "aws_iam_role_policy" "was_execution" {
         Effect   = "Allow"
         Action   = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"]
         Resource = one(data.aws_ecr_repository.existing[*].arn)
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "${aws_cloudwatch_log_group.was[0].arn}:*"
       }
       ], [
       for repository in data.aws_ecr_repository.log_forwarder : {
@@ -90,12 +77,8 @@ locals {
       valueFrom = "${data.aws_secretsmanager_secret.was[0].arn}:${key}::"
     }]
     logConfiguration = local.log_forwarder == null ? {
-      logDriver = "awslogs"
-      options = tomap({
-        awslogs-group         = aws_cloudwatch_log_group.was[0].name
-        awslogs-region        = data.aws_region.was[0].name
-        awslogs-stream-prefix = "ecs"
-      })
+      logDriver = "json-file"
+      options   = tomap({ max-size = "10m", max-file = "3" })
       } : {
       logDriver = "awsfirelens"
       # 전달기가 멈춘 동안 호스트의 Docker가 쌓아 둘 로그 건수다. 기본값(약 100만 건)은 호스트 메모리를 다 쓸 수 있다.
