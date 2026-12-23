@@ -67,6 +67,11 @@ variable "data_replicas" {
   description = "Data tiers (postgres, redis, mongodb) whose replica node needs connections to its primary, plus app-to-Nginx 5433 for postgres"
   default     = []
   nullable    = false
+
+  validation {
+    condition     = length(setsubtract(var.data_replicas, ["postgres", "redis", "mongodb"])) == 0
+    error_message = "data_replicas only accepts postgres, redis and mongodb."
+  }
 }
 
 variable "core_enabled" {

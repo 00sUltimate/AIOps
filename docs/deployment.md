@@ -134,7 +134,10 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 1. `5433`을 여는 DockerSource의 nginx 이미지를 ECR에 게시하고 `nginx_image_digest`를 그 다이제스트로 바꾼다. `5433`이 없는 옛 이미지로 3번을 적용하면 Nginx 준비 확인이 `FAIL ready`로 끝나 적용이 실패하고, 옛 Nginx는 이미 지워져 WAS가 DB · Redis를 잃는다.
 2. 읽기 분리가 든 WAS 릴리스를 배포한다. 그 전의 릴리스는 `DB_READ_URL`을 무시하고 모두 `DB_URL`로 접속한다.
 3. `TFVARS_JSON`에 `data_replicas = ["postgres"]`를 넣고 적용한다. 계획에서 `module.postgres_replica[0]`, `app_to_nginx_postgres_read` · `postgres_to_postgres` 규칙 생성, Nginx EC2 · WAS 작업 정의(코어를 켰으면 코어 EC2도) 교체를 확인한다. **Nginx가 교체되는 동안 WAS의 DB · Redis 경로가 끊긴다**([위 표](#nginx-전환)). 1번의 다이제스트 변경과 한 번에 적용하면 중단도 한 번이다. PostgreSQL · PgBouncer · Redis EC2 교체가 있으면 승인하지 않는다.
-4. 노드를 띄운다. 코어가 `AUTO`면 정책에 따라 스스로 올리고, 직접 하려면 아래를 실행한다. 노드가 뜨고 데이터를 다 받을 때까지 `5433`은 PgBouncer로 간다.
+4. 노드를 띄운다. 코어가 `AUTO`면 정책에 따라 스스로 올리고, 직접 하려면 아래를 실행한다.
+
+   - 코어가 올리려면 `core_llm`과 `storage_exporter_images`의 `postgres` · `node`가 필요하다. `core_llm`이 null이면 모든 판단이 `NO_ACTION`이고, 연결 수 · 락 알림은 `postgres`, CPU 알림은 `node` 지표가 없으면 나지 않는다.
+   - 노드가 뜨고 데이터를 다 받을 때까지 `5433`의 새 연결은 PgBouncer로 간다. 그 뒤에도 전환은 즉시가 아니다. Nginx는 새 TCP 연결마다 업스트림을 고르므로, WAS 읽기 풀이 이미 맺은 연결은 다시 만들어질 때까지 primary에 남는다(풀의 기본 연결 수명으로 보아 최대 30분가량으로 추정하며 실측하지 않았다).
 
    ```bash
    aws autoscaling set-desired-capacity --region ap-northeast-2 --auto-scaling-group-name aiops-host-postgres-replica --desired-capacity 1
@@ -142,10 +145,10 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 운영할 때 알아 둘 것은 다음과 같다.
 
-- **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 복제가 됐다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. 두 DB 호스트에는 관리 접속 경로가 없으므로 `storage_exporter_images`의 `postgres`를 켜고 Prometheus에서 primary의 `pg_stat_replication_*` 지표가 생겼는지로 확인한다.
+- **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 복제가 됐다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. 두 DB 호스트에는 관리 접속 경로가 없으므로 `storage_exporter_images`의 `postgres`를 켜고 Prometheus에서 primary의 `pg_stat_replication_*` 지표에 `application_name="walreceiver"`, `state="streaming"` 라벨을 가진 계열이 있는지로 확인한다. 지표가 있다는 것만으로는 부족하다. 처음 데이터를 받는 동안에도 `application_name="pg_basebackup"`, `state="backup"`으로 생긴다.
 - **복구 중의 거절**: 복제본이 포트를 연 채 복구 중이면 연결을 거절하는 짧은 구간이 있다. Nginx는 TCP 연결이 실패할 때만 PgBouncer로 넘기므로 그동안의 읽기는 실패할 수 있다.
 - **축소**: 코어는 1대를 0대로 줄이지 않는다. 필요 없어지면 위 명령을 `--desired-capacity 0`으로 실행한다.
-- **다시 받기(1 → 0 → 1)**: 부팅에 실패한 노드는 자동으로 교체되지 않는다. 뒤처짐이 이미지의 `wal_keep_size`(512MB)를 넘어 복제가 끊겨도 스스로 돌아오지 않는다. 두 경우 모두 0으로 내려 노드가 종료된 것을 확인한 뒤 1로 올린다.
+- **다시 받기(1 → 0 → 1)**: 부팅에 실패한 노드는 자동으로 교체되지 않는다. 뒤처짐이 이미지의 `wal_keep_size`(512MB)를 넘어 복제가 끊겨도 스스로 돌아오지 않는다. `PG_REPLICATION_PASSWORD`를 바꾼 경우도 같다. 복제본은 처음 데이터를 받을 때의 비밀번호를 설정에 남겨 두므로, primary에 새 비밀번호가 반영된 뒤 다시 연결할 때 인증 실패를 반복한다. 세 경우 모두(비밀번호는 primary에 반영된 뒤) 0으로 내려 노드가 종료된 것을 확인한 뒤 1로 올린다.
 - **primary 교체**: primary의 주소가 바뀌면 launch template 새 버전이 만들어지고 instance refresh가 떠 있는 노드를 교체해 처음부터 다시 받는다. `storage_exporter_images`의 `node` · `postgres`를 바꿔도 같다.
 - **스팟**: 노드는 스팟이라 회수되거나 용량이 없으면 0대가 될 수 있다. 그동안 읽기는 PgBouncer로 간다.
 - **끄기**: `data_replicas = []`를 적용하면 Nginx와 코어 EC2, WAS 작업 정의가 다시 교체되어 3번과 같은 중단이 생긴다. `storage_images`나 `nginx_image_digest`를 null로 바꾸기 전에, 또는 같은 적용에서 비워야 한다.

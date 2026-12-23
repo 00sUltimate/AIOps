@@ -419,3 +419,19 @@ run "common_security_with_one_replica" {
     error_message = "A replica must open only the connections of its own tier."
   }
 }
+
+run "reject_unknown_replica_tier" {
+  command = plan
+
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name          = "aiops"
+    vpc_id        = "vpc-0123456789abcdef0"
+    data_replicas = ["postgresql"]
+  }
+
+  expect_failures = [var.data_replicas]
+}

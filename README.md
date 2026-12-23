@@ -121,7 +121,7 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 
 `env/was-release.auto.tfvars.json`에 실제 WAS 커밋 태그와 이미지 다이제스트가 지정되어 있다. Terraform은 이 파일을 자동으로 읽으므로 `app_image_tag = null`이어도 ECS 배포를 계획한다. 서울 리전의 기존 `tripadvisor/was-api` 저장소에서 다이제스트가 일치하는지 확인한다. 전체 계획과 [첫 배포 및 HTTPS 전환 절차](docs/deployment.md#was-릴리스)를 먼저 확인한다.
 
-1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키만 읽는다. 기본은 5개이고, `storage_images`를 지정하면 `DB_URL`은 PgBouncer 사설 주소로 자동 설정되어 시크릿에서는 나머지 4개만 읽고, 시크릿 키가 아닌 `DB_DIRECT_URL`(PostgreSQL 직결 주소)도 자동으로 받는다.
+1. 데이터베이스와 서울 리전 Secrets Manager의 `aiops/was` JSON 시크릿을 준비한다. 태스크는 실행 시점에 필요한 키만 읽는다. 기본은 5개이고, `storage_images`를 지정하면 `DB_URL`은 PgBouncer 사설 주소로 자동 설정되어 시크릿에서는 나머지 4개만 읽고, 시크릿 키가 아닌 `DB_DIRECT_URL`(PostgreSQL 직결 주소)도 자동으로 받는다. `data_replicas`에 `postgres`를 지정했을 때만 `DB_READ_URL`(Nginx의 읽기 주소)도 자동으로 받는다.
 2. 검토된 WAS 릴리스는 기본적으로 Route 53의 `jihodoo.shop` A 별칭을 ALB에 연결하고 HTTPS 443 리스너를 만든다. 배포 계정에 서울 ACM 발급 인증서와 퍼블릭 호스팅 영역이 있는지 확인하고 수동 계획을 검토한다. HTTP는 `GET /healthz`를 유지하고 그 외 요청을 HTTPS로 보낸다.
 3. 인증서가 검증 중이면 `was_https_enabled = false`를 명시해 ALB의 HTTP 상태 점검만 허용한다. 발급 후 이 설정을 제거하거나 `true`로 변경한다. `was_release = null`인 실습 환경에서는 기본적으로 DNS를 생성하지 않는다.
 
@@ -186,7 +186,7 @@ postgres_data_volume_size_gib = 20
 - **삭제 뒤 다시 올리기**: destroy가 남긴 스냅샷은 다음 적용에서 복원하지 않는다. 다시 올리면 새 빈 볼륨으로 시작해 앱 계정과 DB를 처음부터 만든다. 데이터가 필요하면 스냅샷에서 직접 복원해야 한다.
 - **선행 조건**: 두 이미지의 ECR 게시, `aiops/data` 시크릿의 두 비밀번호 키, 배포 계정 정책에 `aiops/data`의 `secretsmanager:DescribeSecret`, 새 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, 준비 게이트의 `ec2:GetConsoleOutput`. 자세한 것은 [배포 문서](docs/deployment.md#storage-선행-조건).
 
-배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 PgBouncer 주소를 `DB_URL`로, PostgreSQL 주소를 `DB_DIRECT_URL`로 자동으로 받는다(Nginx를 켜면 둘 다 Nginx 주소). 고가용성 · 백업 일정 · 지표를 모으는 모니터링 서버는 이 구성에 포함하지 않는다.
+배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 PgBouncer 주소를 `DB_URL`로, PostgreSQL 주소를 `DB_DIRECT_URL`로 자동으로 받는다(Nginx를 켜면 둘 다 Nginx 주소). `data_replicas`에 `postgres`를 지정했을 때만 Nginx의 `5433` 주소를 `DB_READ_URL`로 더 받는다. 고가용성 · 백업 일정 · 지표를 모으는 모니터링 서버는 이 구성에 포함하지 않는다.
 
 ## Redis 캐시 (컨테이너 호스트)
 
@@ -245,7 +245,7 @@ nginx_boot_generation = 0
 
 `data_replicas = ["postgres"]`를 지정하면 컨테이너 호스트 모듈의 대기 노드로 스트리밍 복제본을 Data private 서브넷에 준비하고, WAS의 읽기 전용 트랜잭션을 Nginx의 `5433`으로 보낸다. `storage_images`와 `nginx_image_digest`가 있어야 하며 아니면 plan이 실패한다. 기본값은 빈 목록이고, 지금 받는 값은 `postgres`뿐이다.
 
-- **노드 수**: 0대로 시작한다. 코어(`core_mode = "AUTO"`)나 사람이 Auto Scaling 그룹 `aiops-host-postgres-replica`의 원하는 수를 1로 올려야 뜬다. 0대일 때 `5433`은 PgBouncer를 거쳐 primary로 간다.
+- **노드 수**: 0대로 시작한다. 코어(`core_mode = "AUTO"`)나 사람이 Auto Scaling 그룹 `aiops-host-postgres-replica`의 원하는 수를 1로 올려야 뜬다. 코어가 올리려면 `core_llm`과 `storage_exporter_images`의 `postgres` · `node` 수집기도 켜져 있어야 한다. 0대일 때 `5433`은 PgBouncer를 거쳐 primary로 간다.
 - **데이터**: primary와 같은 이미지가 뜰 때마다 `pg_basebackup`으로 전체를 다시 받아 루트 디스크(`postgres_data_volume_size_gib` + 10GiB)에 둔다. 컨테이너만 재시작해도 다시 받는다.
 - **읽기의 한계**: Nginx는 복제 지연을 보지 않으므로 방금 쓴 값이 읽히지 않을 수 있다. 복제본 연결은 PgBouncer를 거치지 않아 복제본의 `max_connections`(100)를 직접 쓴다.
 - **지표**: `storage_exporter_images`의 `node` · `postgres`를 켜면 복제본에도 뜨고 같은 `postgres` 역할로 수집된다.
