@@ -8,6 +8,7 @@ locals {
   data_replica_asg_names = {
     for tier, name in {
       postgres = one(module.postgres_replica[*].asg_name)
+      redis    = one(module.redis_replica[*].asg_name)
     } : tier => name if name != null
   }
 }

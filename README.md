@@ -12,7 +12,7 @@ modules/common         공용 Security Group · IAM role/policy
 modules/network        VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute        ECR · ECS on EC2 · WAS · ALB
 modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
-modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB · 코어에 사용) 또는 스팟 대기 노드 0~1대 (PostgreSQL 복제본)
+modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB · 코어에 사용) 또는 스팟 대기 노드 0~1대 (PostgreSQL · Redis 복제본)
 modules/redis_ha       단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
 modules/mongodb_ha     단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
 modules/observability  Prometheus · Alertmanager · Grafana를 실행하는 사설 EC2 한 대 (선택)
@@ -92,6 +92,7 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 | WAS → Redis (`redis_image_digest` 지정 시) | `6379` |
 | WAS → Nginx (`data_replicas`에 `postgres` 지정 시, 복제본 읽기) | `5433` |
 | PostgreSQL → PostgreSQL (`data_replicas`에 `postgres` 지정 시, 복제) | `5432` |
+| Redis → Redis (`data_replicas`에 `redis` 지정 시, 복제) | `6379` |
 | 모니터링 → WAS (`observability_images` 지정 시, 아래 행도 같다) | `8081` |
 | 모니터링 → PostgreSQL | `9100`, `9187` |
 | 모니터링 → PgBouncer | `9100`, `9127` |
@@ -109,7 +110,7 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 
 `mongodb_image_digest`를 지정하면 MongoDB 보안 그룹이 생기고, 모니터링을 켰을 때 모니터링 EC2에서 오는 지표 포트와 코어를 켰을 때 코어 EC2에서 오는 `27017`만 받는다.
 
-`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결, 위 Nginx의 세 연결, 복제본을 켰을 때의 PostgreSQL 복제 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
+`app_port`를 바꾸면 이후 WAS와 ALB 대상 그룹의 포트 및 헬스 체크도 같은 값으로 설정한다. 데이터 계층에서 시작하는 내부 연결은 PgBouncer의 PostgreSQL 연결, 위 Nginx의 세 연결, 복제본을 켰을 때의 PostgreSQL · Redis 복제 연결만 허용하고, 외부로는 NAT를 거친 80 · 443만 허용한다. 보안 그룹이 기존 연결의 응답을 허용하므로 응답용 역방향 규칙은 따로 만들지 않는다.
 
 `terraform -chdir=env output common`으로 보안 그룹 ID와 앱 EC2에 붙일 Instance Profile 이름을 확인할 수 있다. 이 프로필에 연결된 역할은 앱 EC2의 SSM Agent에 Systems Manager 관리 권한을 제공한다. 실제 Session Manager 접속에는 SSM Agent, AWS의 Systems Manager 엔드포인트까지 나가는 HTTPS 경로, 팀원의 세션 시작 권한이 필요하다. data private의 관리 접속은 데이터 계층을 구현할 때 정한다.
 
@@ -192,7 +193,7 @@ postgres_data_volume_size_gib = 20
 
 `modules/container_host`는 표준 Amazon Linux 2023 EC2 한 대가 부팅 때 ECR 이미지를 다이제스트로 받아 systemd + Docker(`--network host`)로 실행하는 범용 모듈이다. 컨테이너 환경 변수는 평문 값(user data에 기록)과 Secrets Manager JSON 시크릿의 키(컨테이너를 시작할 때마다 호스트가 읽고 user data · 상태에는 ARN만 남는다)로 나눠 받는다. EC2 역할 · 인스턴스 프로필 이름은 `aiops-host-<이름>`이고 그 이미지의 pull과 지정한 시크릿 읽기만 허용한다. 시크릿을 지정하지 않으면 읽기 권한도 조회도 없다. 필요하면 시크릿 값을 읽기 전용 파일로 넘기고(`secret_files`), EC2가 교체돼도 남는 암호화 EBS 볼륨을 붙이고(`data_volume`, 삭제할 때 스냅샷), 컨테이너 종료 유예를 늘리고(`stop_timeout`, 기본 30초), 지표 수집기를 함께 띄우고(`exporters`), 네트워크 인터페이스를 따로 둬 EC2가 교체돼도 사설 IP를 유지할 수 있다(`stable_address`). 준비 게이트 · AMI · 교체 규칙은 Storage와 같다(시리얼 콘솔의 `AIOPS-STORAGE <이름> FAIL <단계>` · `READY` 줄, 부팅 로그 `/var/log/aiops-storage.log`, 게이트는 `modules/storage/wait-ready.sh`를 그대로 쓴다).
 
-`standby`를 주면 EC2 한 대 대신 대기 노드를 만든다. 따로 둔 네트워크 인터페이스를 기본 인터페이스로 쓰는 launch template과 최소 0 · 최대 1 · 처음 0대인 Auto Scaling 그룹(`asg_name`, 이름은 `aiops-host-<이름>`)이며, 노드는 항상 스팟 인스턴스다. env에서는 [PostgreSQL 복제본](#postgresql-복제본-대기-노드)이 쓴다.
+`standby`를 주면 EC2 한 대 대신 대기 노드를 만든다. 따로 둔 네트워크 인터페이스를 기본 인터페이스로 쓰는 launch template과 최소 0 · 최대 1 · 처음 0대인 Auto Scaling 그룹(`asg_name`, 이름은 `aiops-host-<이름>`)이며, 노드는 항상 스팟 인스턴스다. env에서는 [PostgreSQL 복제본](#postgresql-복제본-대기-노드)과 [Redis 복제본](#redis-복제본-대기-노드)이 쓴다.
 
 - **주소**: 노드가 0대일 때도 `stable_ip`로 정해져 있다. 그룹의 AZ는 `subnet_id`에서 읽는다. 노드가 떠 있을 때 `subnet_id`를 바꾸려면 먼저 0대로 내린다(기본 인터페이스는 떠 있는 노드에서 분리되지 않는다).
 - **노드 수**: Terraform 밖에서 조절하고 Terraform은 되돌리지 않는다. 준비 게이트가 없으므로 apply가 성공해도 노드가 준비됐다는 뜻은 아니다.
@@ -210,7 +211,7 @@ redis_boot_generation = 0
 ```
 
 - **비밀번호**: Redis EC2는 `data_secret_name` 시크릿(기본 `aiops/data`)의 `REDIS_PASSWORD`로 인증을 켠다. 검토된 WAS 릴리스는 Redis 사설 주소를 `REDIS_HOST`로, `6379`를 `REDIS_PORT`로 받고 `REDIS_PASSWORD`는 `aiops/was` 시크릿에서 읽는다. 두 시크릿의 `REDIS_PASSWORD`는 같은 값이어야 한다.
-- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 모니터링을 켜면 모니터링 EC2에서 오는 `9100` · `9121`도 받는다. 밖으로는 부팅용 80 · 443 egress만 연다.
+- **보안 그룹**: Common의 `redis` 보안 그룹은 app 보안 그룹에서 오는 6379만(Nginx를 켜면 Nginx 보안 그룹도, `nginx_exclusive = true`면 Nginx 보안 그룹만) 받고, 모니터링을 켜면 모니터링 EC2에서 오는 `9100` · `9121`도 받는다. 밖으로는 부팅용 80 · 443 egress만 연다. `data_replicas`에 `redis`를 넣으면 `redis` 보안 그룹끼리의 6379 ingress · egress가 더 생긴다.
 - **준비 확인**: 컨테이너 안에서 비밀번호로 인증한 `redis-cli ping`이 `PONG`을 돌려줘야 준비된 것으로 본다. WAS 작업 정의는 이 게이트 뒤에 만들어진다.
 - **데이터**: 목록 캐시 전용이라 영속화하지 않는다. 다이제스트 변경 · `redis_boot_generation` 증가 · 부팅 템플릿 수정으로 EC2가 교체되면 캐시는 빈 상태로 시작하고, WAS는 새 주소를 받아 태스크가 교체된다. 교체되는 동안(옛 EC2 삭제 → 새 EC2 준비 → WAS 작업 정의 갱신) WAS는 사라진 주소를 가리켜 캐시 조회가 실패하고 DB로 조회한다.
 - **선행 조건**: `tripadvisor/redis` 이미지 게시, 두 시크릿의 `REDIS_PASSWORD`, 배포 계정 정책 추가. 자세한 것은 [배포 문서](docs/deployment.md#redis-선행-조건).
@@ -243,13 +244,23 @@ nginx_boot_generation = 0
 
 ## PostgreSQL 복제본 (대기 노드)
 
-`data_replicas = ["postgres"]`를 지정하면 컨테이너 호스트 모듈의 대기 노드로 스트리밍 복제본을 Data private 서브넷에 준비하고, WAS의 읽기 전용 트랜잭션을 Nginx의 `5433`으로 보낸다. `storage_images`와 `nginx_image_digest`가 있어야 하며 아니면 plan이 실패한다. 기본값은 빈 목록이고, 지금 받는 값은 `postgres`뿐이다.
+`data_replicas = ["postgres"]`를 지정하면 컨테이너 호스트 모듈의 대기 노드로 스트리밍 복제본을 Data private 서브넷에 준비하고, WAS의 읽기 전용 트랜잭션을 Nginx의 `5433`으로 보낸다. `storage_images`와 `nginx_image_digest`가 있어야 하며 아니면 plan이 실패한다. 기본값은 빈 목록이고, 지금 받는 값은 `postgres`와 [`redis`](#redis-복제본-대기-노드)다.
 
 - **노드 수**: 0대로 시작한다. 코어(`core_mode = "AUTO"`)나 사람이 Auto Scaling 그룹 `aiops-host-postgres-replica`의 원하는 수를 1로 올려야 뜬다. 코어가 올리려면 `core_llm`과 `storage_exporter_images`의 `postgres` · `node` 수집기도 켜져 있어야 한다. 0대일 때 `5433`은 PgBouncer를 거쳐 primary로 간다.
 - **데이터**: primary와 같은 이미지가 뜰 때마다 `pg_basebackup`으로 전체를 다시 받아 루트 디스크(`postgres_data_volume_size_gib` + 10GiB)에 둔다. 컨테이너만 재시작해도 다시 받는다.
 - **읽기의 한계**: Nginx는 복제 지연을 보지 않으므로 방금 쓴 값이 읽히지 않을 수 있다. 복제본 연결은 PgBouncer를 거치지 않아 복제본의 `max_connections`(100)를 직접 쓴다.
 - **지표**: `storage_exporter_images`의 `node` · `postgres`를 켜면 복제본에도 뜨고 같은 `postgres` 역할로 수집된다.
 - **켜는 순서 · 중단 · 복구**: [배포 문서](docs/deployment.md#postgresql-복제본).
+
+## Redis 복제본 (대기 노드)
+
+`data_replicas`에 `redis`를 넣으면 컨테이너 호스트 모듈의 대기 노드(`t3.small`)로 Redis 복제본을 Data private 서브넷에 준비한다. `redis_image_digest`가 있어야 하며 아니면 plan이 실패한다. Nginx는 필요 없다. primary와 같은 이미지 · 보안 그룹 · `REDIS_PASSWORD`를 쓰고, primary의 사설 주소를 `REDIS_PRIMARY_HOST`로 받는다.
+
+- **노드 수**: 0대로 시작한다. 코어(`core_mode = "AUTO"`)나 사람이 Auto Scaling 그룹 `aiops-host-redis-replica`의 원하는 수를 1로 올려야 뜬다.
+- **알려진 한계**: 복제만 한다. 앱은 Redis 주소를 하나만 받으므로 WAS와 Nginx는 바뀌지 않고, 복제본이 떠도 primary의 읽기 부하는 줄지 않는다. 앱의 캐시 읽기 분리는 TripAdvisor 쪽 별도 작업이다. 자동 승격도 없다.
+- **데이터**: 영속화하지 않는다. 노드가 새로 뜨면 primary에서 다시 받는다.
+- **지표**: `host_exporter_images`의 `node` · `redis`를 켜면 복제본에도 뜨고 같은 `redis` 역할로 수집된다.
+- **켜기 · 확인 · 복구**: [배포 문서](docs/deployment.md#redis-복제본).
 
 ## MongoDB (코어 저장소)
 
@@ -322,7 +333,7 @@ host_exporter_images = {
 
 PR 생성·업데이트 시 GitHub Actions의 `terraform / check`가 아래 검사를 실행한다. Terraform 1.9.8을 사용하며 최초 초기화에는 Provider 다운로드가 필요하다. `-backend=false`로 원격 상태 연결을 건너뛰고 `-lockfile=readonly`로 커밋한 Provider 버전을 유지한다.
 
-`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, PostgreSQL replica, MongoDB, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
+`env/tests/`의 Network, Common, Compute, Storage, Container host, Redis, Nginx, PostgreSQL replica, Redis replica, MongoDB, Host exporters, Observability, Core 테스트는 `mock_provider "aws"`로 AWS 응답을 모의한다. AWS 로그인이나 리소스 생성 없이 배치와 설정을 검사할 수 있다. 실제 서비스의 통신과 상태는 배포 후 별도로 확인한다.
 
 ```powershell
 terraform fmt -check -recursive

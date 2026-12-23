@@ -29,8 +29,8 @@
 - 코어 EC2에는 지표 수집기가 없어 EC2나 코어가 멈춰도 알림이 오지 않는다.
 - `core_llm`이 null이면 LLM을 부르지 않고 모든 판단을 `NO_ACTION`으로 기록한다.
 - WAS 배포를 켜지 않았으면 ECS 대상과 권한 없이 뜬다. WAS를 켜면 코어 EC2가 교체된다.
-- `data_replicas`에 넣은 계층은 코어가 복제본 대기 노드의 ASG 이름(`AIOPS_ASG_NAMES`, `AIOPS_POSTGRES_ASG_NAME`)과 그 ASG의 원하는 수를 바꿀 권한(`autoscaling:SetDesiredCapacity`)을 받는다. 이름이 비어 있는 계층의 조정은 코어가 막고 기록한다. 목록을 바꾸면 코어 EC2가 교체된다.
-- 코어는 0대를 1대로 늘리기만 한다. 다시 0대로 줄이는 것은 [사람이 한다](deployment.md#postgresql-복제본).
+- `data_replicas`에 넣은 계층은 코어가 복제본 대기 노드의 ASG 이름(`AIOPS_ASG_NAMES`, `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME`)과 그 ASG의 원하는 수를 바꿀 권한(`autoscaling:SetDesiredCapacity`)을 받는다. 이름이 비어 있는 계층의 조정은 코어가 막고 기록한다. 목록을 바꾸면 코어 EC2가 교체된다.
+- 코어는 0대를 1대로 늘리기만 한다. 다시 0대로 줄이는 것은 사람이 한다([PostgreSQL](deployment.md#postgresql-복제본) · [Redis](deployment.md#redis-복제본)).
 - `autoscaling:UpdateAutoScalingGroup` · `autoscaling:TerminateInstanceInAutoScalingGroup` · `ec2:RebootInstances` 권한은 주지 않는다. 코어가 복제본 노드의 재부팅을 실행하려 하면 IAM이 거부한다.
 
 ## 확인

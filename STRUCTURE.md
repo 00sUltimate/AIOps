@@ -34,6 +34,7 @@ AIOps/
 │   ├── core.tf                    # 코어 호스트·조치 권한·Alertmanager 웹훅 연결
 │   ├── main.tf                    # 하위 모듈 호출·연결
 │   ├── postgres_replica.tf        # PostgreSQL 복제본 대기 노드
+│   ├── redis_replica.tf           # Redis 복제본 대기 노드
 │   ├── outputs.tf                 # 네트워크·공통 보안·Compute·Storage·Observability·코어 출력
 │   ├── providers.tf               # AWS 리전·기본 태그 설정
 │   ├── terraform.tfvars.example   # 실제 배포 입력값 예시
@@ -45,6 +46,7 @@ AIOps/
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   │   ├── observability.tftest.hcl # 모니터링 호스트의 이미지·권한·게시 주소 테스트
 │   │   ├── postgres_replica.tftest.hcl # 복제본 대기 노드·읽기 경로·코어 조정 권한 테스트
+│   │   ├── redis_replica.tftest.hcl   # Redis 복제본 대기 노드·코어 조정 권한 테스트
 │   │   ├── storage.tftest.hcl      # 사설 DB 호스트·EBS 배치 테스트
 │   │   └── web.tftest.hcl          # 웹 CloudFront 켜짐 조건·/api/* 전달 테스트
 │   ├── variables.tf               # AWS 계정·리전·네트워크 입력
