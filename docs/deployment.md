@@ -147,7 +147,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 - **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 복제가 됐다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. 두 DB 호스트에는 관리 접속 경로가 없으므로 `storage_exporter_images`의 `postgres`를 켜고 Prometheus에서 primary의 `pg_stat_replication_*` 지표에 `application_name="walreceiver"`, `state="streaming"` 라벨을 가진 계열이 있는지로 확인한다. 지표가 있다는 것만으로는 부족하다. 처음 데이터를 받는 동안에도 `application_name="pg_basebackup"`, `state="backup"`으로 생긴다.
 - **복구 중의 거절**: 복제본이 포트를 연 채 복구 중이면 연결을 거절하는 짧은 구간이 있다. Nginx는 TCP 연결이 실패할 때만 PgBouncer로 넘기므로 그동안의 읽기는 실패할 수 있다.
-- **축소**: 코어는 1대를 0대로 줄이지 않는다. 필요 없어지면 위 명령을 `--desired-capacity 0`으로 실행한다.
+- **축소**: 최신 코어는 `AUTO`에서 한가한 상태가 이어지면 노드를 0대로 내릴 수 있다. 사람이 올려 둔 노드도 같다([조건](core.md#켜기)). 직접 내리려면 위 명령을 `--desired-capacity 0`으로 실행한다.
 - **다시 받기(1 → 0 → 1)**: 부팅에 실패한 노드는 자동으로 교체되지 않는다. 뒤처짐이 이미지의 `wal_keep_size`(512MB)를 넘어 복제가 끊겨도 스스로 돌아오지 않는다. `PG_REPLICATION_PASSWORD`를 바꾼 경우도 같다. 복제본은 처음 데이터를 받을 때의 비밀번호를 설정에 남겨 두므로, primary에 새 비밀번호가 반영된 뒤 다시 연결할 때 인증 실패를 반복한다. 세 경우 모두(비밀번호는 primary에 반영된 뒤) 0으로 내려 노드가 종료된 것을 확인한 뒤 1로 올린다.
 - **primary 교체**: primary의 주소가 바뀌면 launch template 새 버전이 만들어지고 instance refresh가 떠 있는 노드를 교체해 처음부터 다시 받는다. `storage_exporter_images`의 `node` · `postgres`를 바꿔도 같다.
 - **스팟**: 노드는 스팟이라 회수되거나 용량이 없으면 0대가 될 수 있다. 그동안 읽기는 PgBouncer로 간다.
@@ -172,7 +172,7 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 운영할 때 알아 둘 것은 다음과 같다.
 
 - **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 복제가 됐다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. `host_exporter_images`의 `redis`를 켜고 Prometheus에서 복제본의 `redis_master_link_up`이 1인지로 확인한다. primary의 `redis_connected_slaves`만으로는 부족하다. 동기화를 기다리는 복제본(`slave_state="wait_bgsave"`)도 센다. 보조로 primary의 `redis_connected_slave_offset_bytes`에 `slave_state="online"` 라벨을 가진 계열이 있는지 본다(두 확인 모두 실제 배포에서 해 보지 않았다).
-- **축소**: 코어는 1대를 0대로 줄이지 않는다. 필요 없어지면 위 명령을 `--desired-capacity 0`으로 실행한다.
+- **축소**: 최신 코어는 `AUTO`에서 한가한 상태가 이어지면 노드를 0대로 내릴 수 있다. 사람이 올려 둔 노드도 같다([조건](core.md#켜기)). 직접 내리려면 위 명령을 `--desired-capacity 0`으로 실행한다.
 - **다시 띄우기(1 → 0 → 1)**: 부팅에 실패한 노드는 자동으로 교체되지 않는다. 0으로 내려 노드가 종료된 것을 확인한 뒤 1로 올린다.
 - **스팟**: 노드는 스팟이라 회수되거나 용량이 없으면 0대가 될 수 있다. 앱은 primary만 쓰므로 영향이 없다.
 - **primary 교체**: primary의 주소가 바뀌면 launch template 새 버전이 만들어지고 instance refresh가 떠 있는 노드를 교체한다. `host_exporter_images`의 `node` · `redis`를 바꿔도 같다.
@@ -199,14 +199,16 @@ Nginx 부팅이 실패해 준비 게이트가 `FAIL`로 끝나면 원인을 고�
 
 운영할 때 알아 둘 것은 다음과 같다.
 
-- **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 합류했다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. `host_exporter_images`의 `mongodb`를 켜고 Prometheus에서 멤버 주소의 `mongodb_rs_members_state`가 2(`SECONDARY`)인지로 확인한다. 5(`STARTUP2`)면 초기 동기화 중이다.
-- **축소**: 코어는 1대를 0대로 줄이지 않는다. 필요 없어지면 위 명령을 `--desired-capacity 0`으로 실행한다. 멤버는 목록에서 빠진 뒤 내려간다.
+- **준비 표시**: 노드의 `READY`는 컨테이너가 떴다는 뜻일 뿐 합류했다는 뜻이 아니다. 적용도 노드를 기다리지 않는다. `host_exporter_images`의 `mongodb`를 켜고 Prometheus에서 `member_idx="<멤버 주소>:27017"` 라벨의 `mongodb_rs_members_state`가 2(`SECONDARY`)인지로 확인한다. 5(`STARTUP2`)면 초기 동기화 중이다. 동기화 초반에는 모니터 계정이 아직 복제되지 않아 멤버의 수집기가 인증하지 못하므로, 그 수집기에서는 `mongodb_rs_members_state` 없이 `mongodb_up` 0만 보인다.
+- **축소**: 최신 코어는 `AUTO`에서 한가한 상태가 이어지면 노드를 0대로 내릴 수 있다. 사람이 올려 둔 노드도 같다([조건](core.md#켜기)). 직접 내리려면 위 명령을 `--desired-capacity 0`으로 실행한다. 멤버는 목록에서 빠진 뒤 내려간다.
 - **목록에 남은 멤버**: 강제 종료되거나 primary에 닿지 못한 채 내려가면 목록에 남는다. primary의 쓰기와 선출에는 영향이 없고, 노드가 다시 뜨면 같은 주소로 이어서 쓴다.
 - **다시 띄우기(1 → 0 → 1)**: 부팅에 실패한 노드는 자동으로 교체되지 않는다. 0으로 내려 노드가 종료된 것을 확인한 뒤 1로 올린다.
 - **스팟**: 노드는 스팟이라 회수되거나 용량이 없으면 0대가 될 수 있다. 앱은 primary만 쓰므로 영향이 없다.
 - **교체**: `mongodb_image_digest`나 `host_exporter_images`의 `node` · `mongodb`를 바꾸면 instance refresh가 떠 있는 노드도 교체한다. `mongodb_boot_generation`만 올리면 primary의 주소가 그대로라 멤버는 교체되지 않는다.
-- **비밀 교체**: 시크릿의 모니터 비밀번호나 `MONGO_KEYFILE`을 바꿔 primary에 반영했으면, 떠 있는 멤버는 0으로 내려 종료를 확인하고 1로 올린다. 멤버는 컨테이너를 시작할 때만 시크릿을 읽는다. keyFile은 두 노드가 다르면 서로 인증하지 못하므로 0으로 내린 다음에 바꾼다.
-- **끄기**: 먼저 0으로 내려 노드가 종료된 것을 확인한 뒤 `data_replicas`에서 `mongodb`를 빼고 적용한다. 떠 있는 채로 빼면 이탈하기 전에 27017 규칙이 지워져 멤버가 목록에 남을 수 있다. 고정 주소도 함께 지워지므로 다시 켜면 새 주소로 합류하고, 남은 옛 주소는 primary에서 `rs.remove("<옛 주소>:27017")`로 지워야 한다. 코어를 켰으면 코어 EC2가 다시 교체된다. `mongodb_image_digest`를 null로 바꾸기 전에, 또는 같은 적용에서 빼야 한다.
+- **비밀 교체**: 두 노드 모두 컨테이너를 시작할 때만 시크릿을 읽는다. primary에는 `mongodb_boot_generation`을 1 올려 적용하면 반영된다. 값마다 순서가 다르다.
+  - 모니터 비밀번호: 시크릿을 바꾸고 primary에 반영한 뒤, 떠 있는 멤버를 0으로 내려 종료를 확인하고 1로 올린다.
+  - `MONGO_KEYFILE`: 멤버를 0으로 내려 종료를 확인하고, 시크릿을 바꾸고, primary에 반영한 뒤 1로 올린다. 옛 키를 쓰는 멤버가 떠 있는 채로 primary에 먼저 반영하면 primary가 `PRIMARY`가 되지 못해 쓰기를 받지 못한다. 이때는 멤버를 0으로 내리면 돌아온다.
+- **끄기**: 먼저 0으로 내려 노드가 종료된 것을 확인한 뒤 `data_replicas`에서 `mongodb`를 빼고 적용한다. 떠 있는 채로 빼면 이탈하기 전에 27017 규칙이 지워져 멤버가 목록에 남을 수 있다. 고정 주소도 함께 지워지므로 다시 켜면 새 주소로 합류하고 옛 주소는 목록에 그대로 남는다. 지금은 MongoDB에 관리자로 접속할 경로가 없어 지울 수 없지만, 투표권이 없어 primary의 쓰기와 선출에 영향이 없으므로 남겨 두어도 된다. 코어를 켰으면 코어 EC2가 다시 교체된다. `mongodb_image_digest`를 null로 바꾸기 전에, 또는 같은 적용에서 빼야 한다.
 
 배포 키는 [PostgreSQL 복제본](#postgresql-복제본) 끝에 적은 범위와 같다.
 
