@@ -72,11 +72,11 @@ VPC의 기본 주소 범위는 `10.42.0.0/16`이다. 두 가용 영역(AZ)에 �
 
 `env/terraform.tfvars`에서 `network_vpc_cidr`에 다른 IPv4 `/16`을 지정할 수 있다. 기본 설정은 배포 리전의 일반 AZ ID를 정렬해 앞의 두 개를 사용한다. 처음 배포할 때 정해진 AZ 조합을 유지하려면 `network_availability_zone_ids`에 해당 ID 두 개를 기록한다.
 
-선택한 두 AZ 중 첫 번째는 기본 배치 구역(`primary`)이다. NAT와 단일 EC2 호스트는 이 구역에 둔다. 두 번째는 확장 구역(`scale_out`)이다. Public, app, data 서브넷과 라우팅을 준비하고 WAS용 ECS 호스트 한 대를 둔다. 이후 AI가 앱 용량을 늘릴 때 두 번째 AZ의 app private 서브넷을 대상으로 연결한다.
+선택한 두 AZ 중 첫 번째는 기본 배치 구역(`primary`)이다. NAT와 단일 EC2 호스트는 이 구역에 둔다. 두 번째는 확장 구역(`scale_out`)이다. Public, app, data 서브넷과 라우팅을 준비하고, app private 서브넷은 WAS의 스팟 호스트 그룹(`scale-out`, 0대에서 시작)이 쓴다.
 
 EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작한 HTTP(80)와 HTTPS(443) 요청을 인터넷으로 전달한다. 다른 포트는 전달하지 않는다. 첫 부팅 때 Amazon Linux 2023에서 IP 포워딩과 주소 변환을 설정한다. AMI 조회를 위해 배포에 사용하는 AWS 권한에 Systems Manager 공개 파라미터의 `ssm:GetParameter`가 필요하다. NAT가 중단되면 app · data 서브넷의 외부 연결이 영향을 받는다. data 서브넷에서 실제로 나가는 호스트는 80 · 443 egress가 열린 Storage(PgBouncer · PostgreSQL) · Redis · Nginx · MongoDB EC2뿐이다.
 
-배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서도 ECS 호스트로 같은 연결을 확인한다. data 서브넷의 라우팅 테이블에는 NAT 인스턴스로 가는 기본 경로가 있다.
+배포 후 `terraform -chdir=env output network`로 VPC ID, AZ별 서브넷 ID와 `primary` 및 `scale_out` 배치 정보를 확인한다. 기본 app 서브넷에서 HTTPS 연결을 확인하고, 확장 app 서브넷에서도 `scale-out` 호스트가 떠 있을 때 같은 연결을 확인한다. data 서브넷의 라우팅 테이블에는 NAT 인스턴스로 가는 기본 경로가 있다.
 
 ## 공통 보안과 관리 접속
 
@@ -113,7 +113,7 @@ EC2 NAT는 두 app private 서브넷과 두 data private 서브넷에서 시작�
 
 ## Compute 첫 배포
 
-배포 경로는 `ECR 이미지 → ECS 태스크 → ALB`다. ECS를 실행하는 EC2는 두 AZ의 app private 서브넷에 한 대씩 두고, WAS 태스크 2개를 AZ마다 하나씩 배치한다. 태스크 수 2는 서비스를 만들 때만 쓰인다. 그 뒤에는 코어가 조정하며 Terraform은 되돌리지 않는다. 두 public 서브넷에 붙은 ALB가 HTTP 요청을 ECS 태스크의 사설 IP로 전달하고 같은 앱 포트의 `app_health_path`를 검사한다.
+배포 경로는 `ECR 이미지 → ECS 태스크 → ALB`다. ECS를 실행하는 EC2는 두 AZ의 app private 서브넷에 나눈 두 호스트 그룹이다. 첫 번째 AZ의 `primary`는 온디맨드 1대 고정이고, 두 번째 AZ의 `scale-out`은 스팟 0~3대로 0대에서 시작한다. WAS 태스크는 처음에 1개라 평시에는 호스트 · 태스크 · 가용 영역이 모두 하나이며 이중화가 없다. 배치 · 확장 · 스팟 회수 동작은 [WAS 호스트의 확장과 스팟](docs/deployment.md#was-호스트의-확장과-스팟)에 있다. 태스크 수 1은 서비스를 만들 때만 쓰인다. 그 뒤에는 코어가 조정하며 Terraform은 되돌리지 않는다. 두 public 서브넷에 붙은 ALB가 HTTP 요청을 ECS 태스크의 사설 IP로 전달하고 같은 앱 포트의 `app_health_path`를 검사한다.
 
 ### 팀 백엔드 연결
 

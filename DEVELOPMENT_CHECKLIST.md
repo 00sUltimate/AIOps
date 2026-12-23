@@ -44,7 +44,7 @@
 ## 5. Compute / Storage
 
 - [x] ECR, private ECS on EC2, public ALB 및 임시 WAS를 연결하는 코드를 작성한다.
-- [x] ECS 호스트를 두 AZ에 한 대씩 두고 WAS 태스크 2개를 AZ마다 하나씩 배치하도록 구성한다.
+- [x] ECS 호스트를 `primary`(온디맨드 1대)와 `scale-out`(스팟 0~3대) 그룹으로 나누고 WAS 태스크 1개로 시작하도록 구성한다.
 - [x] ECR 준비 단계와 임시 WAS 배치 단계를 로컬에서 검증한다.
 - [ ] AWS 배포 후 임시 WAS의 ALB 응답, 헬스 체크와 앱 EC2의 Session Manager 접속을 확인한다.
 - [ ] AI 서버의 실행 환경과 필요한 저장 방식을 결정한다.
