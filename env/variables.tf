@@ -238,6 +238,22 @@ variable "was_log_store_capped_bytes" {
   }
 }
 
+variable "fluentd_image_digest" {
+  type        = string
+  description = "ECR digest of tripadvisor/fluentd, run as a log forwarder sidecar in reviewed WAS releases. It writes the WAS logs to MongoDB instead of CloudWatch. Needs was_log_store_enabled, and MONGO_LOG_USER and MONGO_LOG_PASSWORD in was_secret_name. Null keeps CloudWatch. Changing it rolls the WAS tasks."
+  default     = null
+
+  validation {
+    condition     = var.fluentd_image_digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", var.fluentd_image_digest))
+    error_message = "fluentd_image_digest must be a SHA-256 digest such as sha256:<64 hex>."
+  }
+
+  validation {
+    condition     = var.fluentd_image_digest == null || var.was_log_store_enabled
+    error_message = "fluentd_image_digest needs was_log_store_enabled = true, because the forwarder writes through that path."
+  }
+}
+
 variable "host_exporter_images" {
   type        = map(string)
   description = "Public image digests of the Redis, Nginx and MongoDB host metric exporters keyed by node, redis, nginx and mongodb. A missing or null digest skips that exporter. Changing one replaces the hosts that run it."

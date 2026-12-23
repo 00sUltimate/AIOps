@@ -220,6 +220,17 @@ run "reject_log_store_without_mongodb" {
   expect_failures = [var.was_log_store_enabled]
 }
 
+run "reject_log_forwarder_without_log_store" {
+  command = plan
+
+  variables {
+    was_log_store_enabled = false
+    fluentd_image_digest  = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  }
+
+  expect_failures = [var.fluentd_image_digest]
+}
+
 run "reject_log_store_below_1_mib" {
   command = plan
 

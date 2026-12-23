@@ -56,7 +56,8 @@ output "task_definition_arn" {
 
 output "was_environment" {
   description = "Plain environment variables of the WAS container once the runtime is enabled"
-  value       = local.deploy_app ? { for entry in jsondecode(aws_ecs_task_definition.app[0].container_definitions)[0].environment : entry.name => entry.value } : null
+  # provider가 상태에 컨테이너를 이름순으로 저장하므로 순서가 아니라 이름으로 찾는다.
+  value = local.deploy_app ? { for entry in one([for container in jsondecode(aws_ecs_task_definition.app[0].container_definitions) : container if container.name == "was"]).environment : entry.name => entry.value } : null
 }
 
 output "target_group_arn" {

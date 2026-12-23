@@ -355,6 +355,83 @@ run "deploy_existing_was" {
   }
 }
 
+# 전달기가 없을 때 컨테이너가 하나이고 awslogs를 쓰는 것은 위 deploy_existing_was가 확인한다.
+run "log_forwarder_sidecar" {
+  module {
+    source = "../modules/compute"
+  }
+
+  variables {
+    existing_ecr_repository_name = "tripadvisor/was-api"
+    app_image_tag                = "bd365270a55412ca3e98cc649c9e533381b5ed20"
+    expected_image_digest        = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    app_health_path              = "/healthz"
+    app_port                     = 8080
+    was_log_forwarder = {
+      image_digest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      mongo_host   = "10.42.3.40"
+      mongo_db     = "aiops"
+    }
+  }
+
+  override_data {
+    target = data.aws_ecr_repository.log_forwarder[0]
+    values = {
+      repository_url = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/tripadvisor/fluentd"
+      arn            = "arn:aws:ecr:ap-northeast-2:123456789012:repository/tripadvisor/fluentd"
+    }
+  }
+
+  assert {
+    condition = (
+      [for c in jsondecode(aws_ecs_task_definition.app[0].container_definitions) : c.name] == ["was", "fluentd"] &&
+      jsondecode(aws_ecs_task_definition.app[0].container_definitions)[0].logConfiguration ==
+      { logDriver = "awsfirelens", options = { log-driver-buffer-limit = "10000" } } &&
+      output.was_environment.LOGGING_STRUCTURED_FORMAT_CONSOLE == "logstash" &&
+      !anytrue([for s in jsondecode(aws_ecs_task_definition.app[0].container_definitions)[0].secrets : startswith(s.name, "MONGO_LOG_")])
+    )
+    error_message = "The WAS must stay the first container, log JSON through FireLens with a bounded buffer, and never receive the log account."
+  }
+
+  assert {
+    condition = jsondecode(aws_ecs_task_definition.app[0].container_definitions)[1] == {
+      name                  = "fluentd"
+      image                 = "${data.aws_ecr_repository.log_forwarder[0].repository_url}@${data.aws_ecr_image.log_forwarder[0].image_digest}"
+      essential             = false
+      memory                = 160
+      user                  = "0"
+      restartPolicy         = { enabled = true }
+      firelensConfiguration = { type = "fluentd", options = { config-file-type = "file", config-file-value = "/fluentd/etc/extra.conf" } }
+      environment = [
+        { name = "MONGO_LOG_HOST", value = "10.42.3.40" },
+        { name = "MONGO_LOG_PORT", value = "27017" },
+        { name = "MONGO_LOG_DB", value = "aiops" },
+      ]
+      secrets = [
+        { name = "MONGO_LOG_USER", valueFrom = "${data.aws_secretsmanager_secret.was[0].arn}:MONGO_LOG_USER::" },
+        { name = "MONGO_LOG_PASSWORD", valueFrom = "${data.aws_secretsmanager_secret.was[0].arn}:MONGO_LOG_PASSWORD::" },
+      ]
+      logConfiguration = { logDriver = "json-file", options = { max-size = "10m", max-file = "3" } }
+    }
+    error_message = "The forwarder must be a restartable, non-essential FireLens container that alone reads the log account."
+  }
+
+  assert {
+    condition     = contains(jsondecode(aws_iam_role_policy.was_execution[0].policy).Statement[*].Resource, data.aws_ecr_repository.log_forwarder[0].arn)
+    error_message = "The execution role must be able to pull the forwarder image."
+  }
+
+  # 1894 MiB는 t3.small이 ECS에 등록하는 메모리의 추정치(실측 아님), 128 MiB는 같은 호스트의 cAdvisor 몫이다.
+  assert {
+    condition = (
+      tonumber(aws_ecs_task_definition.app[0].memory) >= 768 + 87 &&
+      tonumber(aws_ecs_task_definition.app[0].memory) * 2 <= 1894 - 128 &&
+      alltrue([for host in aws_launch_template.ecs_host : host.instance_type == "t3.small"])
+    )
+    error_message = "Two tasks with the forwarder must fit on one t3.small host without shrinking the WAS."
+  }
+}
+
 run "db_url_from_terraform_pgbouncer" {
   module {
     source = "../modules/compute"

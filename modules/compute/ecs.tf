@@ -14,15 +14,16 @@ resource "aws_ecs_task_definition" "app" {
   network_mode             = "awsvpc"
   requires_compatibilities = ["EC2"]
   cpu                      = local.reviewed_was ? "512" : "256"
-  memory                   = local.reviewed_was ? "768" : "256"
-  execution_role_arn       = one(aws_iam_role.was_execution[*].arn)
+  # 전달기 몫을 더해도 t3.small 한 대에 태스크 2개가 들어가야 한다.
+  memory             = local.log_forwarder != null ? "864" : local.reviewed_was ? "768" : "256"
+  execution_role_arn = one(aws_iam_role.was_execution[*].arn)
 
   runtime_platform {
     operating_system_family = "LINUX"
     cpu_architecture        = "X86_64"
   }
 
-  container_definitions = jsonencode([merge({
+  container_definitions = jsonencode(concat([merge({
     name      = "was"
     image     = "${local.repository_url}@${data.aws_ecr_image.app[0].image_digest}"
     essential = true
@@ -34,13 +35,14 @@ resource "aws_ecs_task_definition" "app" {
       local.reviewed_was && var.was_redis_endpoint != null ? [
         { name = "REDIS_HOST", value = var.was_redis_endpoint.host },
         { name = "REDIS_PORT", value = tostring(var.was_redis_endpoint.port) }
-      ] : []
+      ] : [],
+      local.log_forwarder_was_environment
     )
     portMappings = [{
       containerPort = var.app_port
       protocol      = "tcp"
     }]
-  }, local.was_startup)])
+  }, local.was_startup)], local.log_forwarder_containers))
 
   tags = var.tags
 }

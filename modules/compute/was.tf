@@ -45,7 +45,7 @@ resource "aws_iam_role_policy" "was_execution" {
   role = aws_iam_role.was_execution[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
@@ -66,7 +66,13 @@ resource "aws_iam_role_policy" "was_execution" {
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = "${aws_cloudwatch_log_group.was[0].arn}:*"
       }
-    ]
+      ], [
+      for repository in data.aws_ecr_repository.log_forwarder : {
+        Effect   = "Allow"
+        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"]
+        Resource = repository.arn
+      }
+    ])
   })
 }
 
@@ -83,13 +89,17 @@ locals {
       name      = key
       valueFrom = "${data.aws_secretsmanager_secret.was[0].arn}:${key}::"
     }]
-    logConfiguration = {
+    logConfiguration = local.log_forwarder == null ? {
       logDriver = "awslogs"
-      options = {
+      options = tomap({
         awslogs-group         = aws_cloudwatch_log_group.was[0].name
         awslogs-region        = data.aws_region.was[0].name
         awslogs-stream-prefix = "ecs"
-      }
+      })
+      } : {
+      logDriver = "awsfirelens"
+      # 전달기가 멈춘 동안 호스트의 Docker가 쌓아 둘 로그 건수다. 기본값(약 100만 건)은 호스트 메모리를 다 쓸 수 있다.
+      options = tomap({ log-driver-buffer-limit = "10000" })
     }
   } : null
 }

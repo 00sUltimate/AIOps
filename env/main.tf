@@ -86,6 +86,7 @@ module "compute" {
   was_db_direct_url            = module.storage.postgres_endpoint == null ? null : "jdbc:postgresql://${coalesce(local.nginx_host, module.storage.postgres_endpoint.host)}:${module.storage.postgres_endpoint.port}/${var.was_db_name}"
   was_db_read_url              = contains(var.data_replicas, "postgres") ? "jdbc:postgresql://${local.nginx_host}:5433/${var.was_db_name}" : null
   was_redis_endpoint           = length(module.redis) == 0 ? null : { host = coalesce(local.nginx_host, module.redis[0].private_ip), port = 6379 }
+  was_log_forwarder            = var.fluentd_image_digest == null ? null : { image_digest = var.fluentd_image_digest, mongo_host = local.nginx_host, mongo_db = "aiops" }
   was_https_enabled            = coalesce(var.was_https_enabled, var.was_release != null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
   app_health_path              = var.app_health_path
