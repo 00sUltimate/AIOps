@@ -104,7 +104,8 @@ run "registry_before_first_image" {
     condition = (
       aws_ecr_repository.app[0].image_tag_mutability == "IMMUTABLE" &&
       aws_ecr_repository.app[0].name == "aiops-was" && output.alb_dns_name == null && output.target_group_arn == null &&
-      length(aws_ecs_service.app) == 0 && length(aws_autoscaling_group.ecs) == 0 && length(aws_lb.app) == 0
+      length(aws_ecs_service.app) == 0 && length(aws_autoscaling_group.ecs) == 0 && length(aws_lb.app) == 0 &&
+      length(aws_appautoscaling_target.was) == 0 && length(aws_appautoscaling_policy.was_cpu) == 0 && output.was_scalable_target_arn == null
     )
     error_message = "Before the first image, the compute module must provision the registry without starting the runtime."
   }
@@ -206,6 +207,29 @@ run "deploy_was_from_ecr" {
   assert {
     condition     = length(aws_ecs_service.app) == 1 && can(regex("\\n\\s*ignore_changes\\s*=\\s*\\[desired_count\\]", file("../modules/compute/ecs.tf")))
     error_message = "Terraform must not revert the task count adjusted outside Terraform."
+  }
+
+  assert {
+    condition = (
+      aws_appautoscaling_target.was[0].service_namespace == "ecs" &&
+      aws_appautoscaling_target.was[0].resource_id == "service/${output.was_service.cluster}/${output.was_service.service}" &&
+      aws_appautoscaling_target.was[0].scalable_dimension == "ecs:service:DesiredCount" &&
+      aws_appautoscaling_target.was[0].min_capacity == 1 && aws_appautoscaling_target.was[0].max_capacity == 4 &&
+      aws_appautoscaling_policy.was_cpu[0].policy_type == "TargetTrackingScaling" &&
+      aws_appautoscaling_policy.was_cpu[0].service_namespace == "ecs" &&
+      aws_appautoscaling_policy.was_cpu[0].resource_id == aws_appautoscaling_target.was[0].resource_id &&
+      aws_appautoscaling_policy.was_cpu[0].scalable_dimension == "ecs:service:DesiredCount" &&
+      one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).target_value == 60 &&
+      one(one(aws_appautoscaling_policy.was_cpu[0].target_tracking_scaling_policy_configuration).predefined_metric_specification).predefined_metric_type == "ECSServiceAverageCPUUtilization" &&
+      output.was_scalable_target_arn == aws_appautoscaling_target.was[0].arn && output.was_max_count == 6
+    )
+    error_message = "The WAS service must scale between one and four tasks on a 60 percent average CPU target, with six tasks as the hard limit."
+  }
+
+  # 위의 desired_count 와 같은 이유로 소스로 단언한다.
+  assert {
+    condition     = length(aws_appautoscaling_target.was) == 1 && can(regex("\\n\\s*ignore_changes\\s*=\\s*\\[max_capacity\\]", file("../modules/compute/ecs.tf")))
+    error_message = "Terraform must not revert the maximum task count raised by the core."
   }
 
   assert {

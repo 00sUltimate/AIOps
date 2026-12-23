@@ -38,6 +38,17 @@ output "was_service" {
   value       = local.deploy_app ? { cluster = "${var.name}-was", service = "${var.name}-was" } : null
 }
 
+# t3.small 호스트 한 대에 태스크가 2개까지 들어간다 (ENI 3개 중 1개는 호스트용).
+output "was_max_count" {
+  description = "Most tasks the scale-out group can hold, the hard limit for raising the autoscaling maximum"
+  value       = local.worker_groups["scale-out"].maximum * 2
+}
+
+output "was_scalable_target_arn" {
+  description = "Application Auto Scaling target of the WAS service, known only after the service is stable. Null while the runtime is disabled."
+  value       = one(aws_appautoscaling_target.was[*].arn)
+}
+
 output "task_definition_arn" {
   description = "Expected task definition revision even if ECS falls back to an older revision"
   value       = one(aws_ecs_task_definition.app[*].arn)

@@ -21,10 +21,12 @@
    core_llm          = { base_url = "https://gateway.example/v1", model = "example-model" } # 선택
    ```
 
-3. 계획을 확인한다. `module.core[0]`, `core_actions` 정책, `core` 보안 그룹과 규칙이 생긴다. **모니터링 EC2가 교체되어 지표 기록과 Grafana의 로컬 설정 · 암호가 새로 시작한다**(처음 켜거나 끌 때, `core_secret_name`을 바꿀 때). WAS · DB · Redis · Nginx · MongoDB EC2는 교체되지 않아야 한다.
+3. 계획을 확인한다. `module.core[0]`, `core_actions` · `core_scaling` 정책, `core` 보안 그룹과 규칙이 생긴다. **모니터링 EC2가 교체되어 지표 기록과 Grafana의 로컬 설정 · 암호가 새로 시작한다**(처음 켜거나 끌 때, `core_secret_name`을 바꿀 때). WAS · DB · Redis · Nginx · MongoDB EC2는 교체되지 않아야 한다.
 
 - `core_mode`의 기본값은 `DRY_RUN`이다. 판단 기록을 확인하기 전에는 `AUTO`로 바꾸지 않는다.
 - 조치 권한은 `core_mode`와 무관하게 붙는다. `DRY_RUN` · `OFF`에서도 코어 EC2의 역할은 WAS 서비스와 아래 복제본 그룹을 조정할 권한을 가진다.
+- WAS 태스크 수는 [서비스 오토 스케일링](deployment.md#was-호스트의-확장과-스팟)이 1~4개 사이에서 바꾼다. 코어는 최대치에 닿은 채 부하가 이어질 때 최대치만 올리며, 절대 상한은 `AIOPS_ECS_MAX_COUNT`(6 = 호스트당 태스크 2개 × `scale-out` 최대 3대)다. 이 상한은 코어가 지키는 값이고 IAM은 숫자를 제한하지 못한다.
+- 최대치 조정 권한은 `core-scaling` 정책에 따로 있다. `application-autoscaling:RegisterScalableTarget`은 이 서비스의 대상 ARN 하나로 한정하고, 리소스 수준 제한이 없는 `application-autoscaling:DescribeScalableTargets`만 `*`다. 대상의 ARN은 AWS가 만들 때 정하므로 첫 계획에는 정책 내용이 `known after apply`로 나오고, WAS 서비스가 안정된 뒤에 붙는다.
 - 모니터링 EC2의 역할은 웹훅 토큰뿐 아니라 코어 시크릿 전체를 읽을 수 있다. IAM은 시크릿의 키 단위로 권한을 좁히지 못한다.
 - 코어 EC2에는 지표 수집기가 없어 EC2나 코어가 멈춰도 알림이 오지 않는다.
 - `core_llm`이 null이면 LLM을 부르지 않고 모든 판단을 `NO_ACTION`으로 기록한다.
