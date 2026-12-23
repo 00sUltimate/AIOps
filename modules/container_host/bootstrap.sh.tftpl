@@ -164,7 +164,7 @@ Description=${exporter} exporter container
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
-%{ if exporter == name ~}
+%{ if exporter == metrics_role ~}
 # 본체 컨테이너가 다시 뜨면 env 파일도 새로 쓰이므로 함께 재시작한다.
 After=aiops-${name}.service
 PartOf=aiops-${name}.service
@@ -182,7 +182,7 @@ RestartSec=30
 
 [Install]
 WantedBy=multi-user.target
-%{ if exporter == name ~}
+%{ if exporter == metrics_role ~}
 # PartOf는 시작을 전파하지 않는다. 본체를 멈췄다가 다시 시작해도 돌아오게 한다.
 WantedBy=aiops-${name}.service
 %{ endif ~}

@@ -39,6 +39,7 @@ AIOps/
 │   ├── tests/
 │   │   ├── common.tftest.hcl       # 보안 그룹·IAM 구성 테스트
 │   │   ├── compute.tftest.hcl      # ECR·ECS·ALB 구성 테스트
+│   │   ├── container_host.tftest.hcl # 컨테이너 호스트·스팟 대기 노드 테스트
 │   │   ├── core.tftest.hcl         # 코어의 배선·조치 권한·켜짐 조건 테스트
 │   │   ├── network.tftest.hcl      # AWS 연결 없는 네트워크 구성 테스트
 │   │   ├── observability.tftest.hcl # 모니터링 호스트의 이미지·권한·게시 주소 테스트
@@ -63,6 +64,14 @@ AIOps/
 │   │   ├── variables.tf
 │   │   ├── versions.tf
 │   │   └── workers.tf
+│   ├── container_host/            # ECR 이미지 하나를 실행하는 사설 EC2 한 대 또는 스팟 대기 노드(ASG 0~1대)
+│   │   ├── bootstrap.sh.tftpl
+│   │   ├── env_file.py            # 시크릿과 평문 값으로 컨테이너 env 파일 생성
+│   │   ├── main.tf
+│   │   ├── outputs.tf
+│   │   ├── test_env_file.py
+│   │   ├── variables.tf
+│   │   └── versions.tf
 │   ├── network/                   # VPC·서브넷·NAT·라우팅
 │   │   ├── main.tf
 │   │   ├── nat-user-data.sh

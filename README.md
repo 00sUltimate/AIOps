@@ -12,7 +12,7 @@ modules/common         공용 Security Group · IAM role/policy
 modules/network        VPC · 2개 AZ의 서브넷 · 라우팅 · EC2 NAT
 modules/compute        ECR · ECS on EC2 · WAS · ALB
 modules/storage        PostgreSQL · PgBouncer용 사설 EC2와 암호화 데이터 볼륨
-modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB · 코어에 사용)
+modules/container_host ECR 이미지 컨테이너 하나를 실행하는 사설 EC2 한 대 (Redis 캐시 · Nginx 입구 · MongoDB · 코어에 사용) 또는 스팟 대기 노드 0~1대
 modules/redis_ha       단일 AZ Redis 캐시 3대 · Sentinel 장애 전환 (선택)
 modules/mongodb_ha     단일 AZ MongoDB 로그 저장소 3대 · Replica Set (선택)
 modules/observability  Prometheus · Alertmanager · Grafana를 실행하는 사설 EC2 한 대 (선택)
@@ -189,6 +189,15 @@ postgres_data_volume_size_gib = 20
 ## Redis 캐시 (컨테이너 호스트)
 
 `modules/container_host`는 표준 Amazon Linux 2023 EC2 한 대가 부팅 때 ECR 이미지를 다이제스트로 받아 systemd + Docker(`--network host`)로 실행하는 범용 모듈이다. 컨테이너 환경 변수는 평문 값(user data에 기록)과 Secrets Manager JSON 시크릿의 키(컨테이너를 시작할 때마다 호스트가 읽고 user data · 상태에는 ARN만 남는다)로 나눠 받는다. EC2 역할 · 인스턴스 프로필 이름은 `aiops-host-<이름>`이고 그 이미지의 pull과 지정한 시크릿 읽기만 허용한다. 시크릿을 지정하지 않으면 읽기 권한도 조회도 없다. 필요하면 시크릿 값을 읽기 전용 파일로 넘기고(`secret_files`), EC2가 교체돼도 남는 암호화 EBS 볼륨을 붙이고(`data_volume`, 삭제할 때 스냅샷), 컨테이너 종료 유예를 늘리고(`stop_timeout`, 기본 30초), 지표 수집기를 함께 띄우고(`exporters`), 네트워크 인터페이스를 따로 둬 EC2가 교체돼도 사설 IP를 유지할 수 있다(`stable_address`). 준비 게이트 · AMI · 교체 규칙은 Storage와 같다(시리얼 콘솔의 `AIOPS-STORAGE <이름> FAIL <단계>` · `READY` 줄, 부팅 로그 `/var/log/aiops-storage.log`, 게이트는 `modules/storage/wait-ready.sh`를 그대로 쓴다).
+
+`standby`를 주면 EC2 한 대 대신 대기 노드를 만든다. 따로 둔 네트워크 인터페이스를 기본 인터페이스로 쓰는 launch template과 최소 0 · 최대 1 · 처음 0대인 Auto Scaling 그룹(`asg_name`, 이름은 `aiops-host-<이름>`)이며, 노드는 항상 스팟 인스턴스다. 아직 env에서는 쓰지 않는다.
+
+- **주소**: 노드가 0대일 때도 `stable_ip`로 정해져 있다. 그룹의 AZ는 `subnet_id`에서 읽는다. 노드가 떠 있을 때 `subnet_id`를 바꾸려면 먼저 0대로 내린다(기본 인터페이스는 떠 있는 노드에서 분리되지 않는다).
+- **노드 수**: Terraform 밖에서 조절하고 Terraform은 되돌리지 않는다. 준비 게이트가 없으므로 apply가 성공해도 노드가 준비됐다는 뜻은 아니다.
+- **데이터**: 남지 않는다. `data_volume`과 함께 주면 plan이 실패한다.
+- **교체**: launch template이 바뀌면 instance refresh가 노드를 교체하고, 그동안 0대가 될 수 있다. 종료와 시작의 순서는 보장되지 않아 옛 노드가 인터페이스를 놓기 전에는 새 노드의 시작이 실패할 수 있으며, 그룹의 재시도에 맡긴다(실제 AWS에서는 아직 확인하지 않았다). 새 AMI만으로는 교체되지 않는다.
+- **스팟 중단**: AWS가 노드를 회수하면 그룹이 같은 주소로 다시 띄우려고 시도하지만, 스팟 용량이 없으면 0대로 남는다. 계정에 `AWSServiceRoleForEC2Spot` 서비스 연결 역할이 있어야 한다.
+- **지표**: 수집 대상 역할(`MetricsRole`)은 이름이 아니라 `standby.metrics_role`이다. primary와 같은 값을 준다.
 
 env는 이 모듈로 Redis 한 대를 기본 AZ의 Data private 서브넷에 올린다. 기본값인 `redis_image_digest = null`이면 Redis EC2 · 보안 그룹 · WAS의 Redis 설정을 모두 만들지 않는다.
 
