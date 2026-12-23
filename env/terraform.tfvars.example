@@ -6,6 +6,12 @@ name           = "aiops"
 network_vpc_cidr = "10.42.0.0/16"
 # 부하 테스트 기간에만 활성화한다. EC2, 공인 IPv4와 EBS 비용이 발생한다.
 loadtest_enabled = false
+# 기본은 Session Manager 전용이다. 직접 SSH가 필요할 때만 기존 키 페어 이름과
+# 접속 PC의 공인 IPv4 한 개를 넣는다. 아래 주소는 문서용 예시다.
+# loadtest_ssh = {
+#   key_name    = "example-bastion-key"
+#   source_cidr = "203.0.113.10/32"
+# }
 
 # 고정할 경우 배포 리전의 AZ ID 두 개를 지정한다.
 # network_availability_zone_ids = ["apne2-az1", "apne2-az2"]
