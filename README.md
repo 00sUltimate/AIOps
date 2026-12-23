@@ -190,7 +190,7 @@ postgres_data_volume_size_gib = 20
   - 두 호스트가 함께 교체되는 변경: 부팅 템플릿(`modules/storage/bootstrap.sh.tftpl`) · `credentials.py` 수정, `region` · `was_secret_name` · `was_db_name` · `data_secret_name` 변경, `storage_exporter_images`의 `node` · `postgres` 변경, `storage_boot_generation` 증가, PostgreSQL 이미지 다이제스트 변경(PostgreSQL이 교체되면 PgBouncer도 새 주소를 받아 교체된다).
   - PgBouncer만 교체되는 변경: PgBouncer 이미지 다이제스트, `storage_exporter_images`의 `pgbouncer` 변경.
 - **부팅 실패 뒤 복구**: 부팅 스크립트는 인스턴스마다 한 번만 돈다. 일시 오류는 스크립트가 몇 번 다시 시도하지만, 그래도 `FAIL` 줄이 남으면 같은 인스턴스로는 다음 apply도 실패한다. 원인을 고친 뒤 `storage_boot_generation`을 1 올려 다시 적용하면 두 호스트가 새로 만들어지고 데이터 볼륨은 유지된다.
-- **삭제 뒤 다시 올리기**: destroy가 남긴 스냅샷은 다음 적용에서 복원하지 않는다. 다시 올리면 새 빈 볼륨으로 시작해 앱 계정과 DB를 처음부터 만든다. 데이터가 필요하면 스냅샷에서 직접 복원해야 한다.
+- **삭제 뒤 다시 올리기**: PostgreSQL은 destroy가 남긴 가장 최근 스냅샷에서 볼륨을 만들어 데이터를 이어 쓰고, 스냅샷이 없으면 빈 볼륨에서 앱 계정과 DB를 처음부터 만든다. MongoDB는 스냅샷을 복원하지 않고 빈 볼륨으로 시작한다.
 - **선행 조건**: 두 이미지의 ECR 게시, `aiops/data` 시크릿의 두 비밀번호 키, 배포 계정 정책에 `aiops/data`의 `secretsmanager:DescribeSecret`, 새 역할(`aiops-storage-*`)의 `iam:PassRole`, 두 저장소의 `ecr:DescribeRepositories` · `ecr:DescribeImages`, 준비 게이트의 `ec2:GetConsoleOutput`. 자세한 것은 [배포 문서](docs/deployment.md#storage-선행-조건).
 
 배포 후 `terraform -chdir=env output storage`로 두 EC2의 사설 주소와 포트, PostgreSQL 데이터 볼륨 ID를 확인할 수 있다. 검토된 WAS 릴리스는 PgBouncer 주소를 `DB_URL`로, PostgreSQL 주소를 `DB_DIRECT_URL`로 자동으로 받는다(Nginx를 켜면 둘 다 Nginx 주소). `data_replicas`에 `postgres`를 지정했을 때만 Nginx의 `5433` 주소를 `DB_READ_URL`로 더 받는다. 고가용성 · 백업 일정 · 지표를 모으는 모니터링 서버는 이 구성에 포함하지 않는다.

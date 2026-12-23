@@ -281,7 +281,11 @@ Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_im
 같은 화면에서 destroy만 선택하면 `terraform plan -destroy`로 삭제 계획만 만들고 끝난다. 요약 제목에 `DESTROY`가 표시된다. destroy와 apply를 함께 선택하면 일반 적용과 같이 apply 작업이 삭제 계획을 다시 만들고, 지문과 main 커밋이 일치할 때만 삭제한다. 삭제 뒤에는 배포 후 확인을 건너뛴다.
 
 - 삭제 방지(`prevent_destroy`)가 걸린 리소스(`mongodb_ha`의 데이터 볼륨, 이 구성이 직접 만든 ECR 저장소)가 상태에 있으면 삭제 계획이 실패한다. 기존 ECR 저장소를 쓰는 구성에서는 ECR 저장소가 해당하지 않는다. 의도된 보호이므로 워크플로에서 우회하지 않는다.
-- Storage의 PostgreSQL 데이터 볼륨과 `mongodb_image_digest`로 만든 MongoDB 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않고, 다시 적용해도 복원하지 않으므로 DB는 빈 상태로 새로 초기화된다.
+- Storage의 PostgreSQL 데이터 볼륨과 `mongodb_image_digest`로 만든 MongoDB 데이터 볼륨은 삭제 방지 대상이 아니다. 삭제하면 AWS가 마지막 스냅샷(`final_snapshot`)을 남기고 볼륨을 지운다. 스냅샷은 자동으로 정리되지 않는다.
+  - PostgreSQL: 다시 적용하면 `Name` 태그가 `<name>-postgres-data`인 완료된 스냅샷 중 가장 최근 것으로 볼륨을 만들어 데이터를 이어 쓴다. 없으면 빈 볼륨으로 초기화한다. 이미 있는 볼륨은 새 스냅샷이 생겨도 교체되지 않는다. `postgres_data_volume_size_gib`가 스냅샷의 볼륨 크기보다 작으면 생성이 실패한다.
+    - 한 번의 적용에서 볼륨이 교체되면(AZ · 데이터 서브넷 변경, `-replace`) 새 볼륨은 방금 남긴 스냅샷이 아니라 계획 시점에 있던 그 이전 스냅샷으로 만들어진다(없으면 빈 볼륨). `snapshot_id`는 계획 때 정해지고 마지막 스냅샷은 적용 중 볼륨을 지울 때 생기기 때문이다. 이런 변경은 destroy와 apply를 나눠 실행한다.
+    - 복원된 DB의 앱 계정 · 비밀번호 · DB 이름은 스냅샷 시점의 것이다. 그 사이 `aiops/was`의 DB 계정 값이나 `was_db_name`을 바꾸면 준비 검사가 실패한다. 빈 DB로 시작하려면 같은 `Name` 태그의 스냅샷을 먼저 모두 지운다.
+  - MongoDB: 다시 적용해도 복원하지 않으므로 빈 상태로 새로 초기화된다.
 - ECS 태스크 정의는 `skip_destroy = true`라 삭제 뒤에도 태스크 정의 리비전이 AWS에 남는다.
 - 삭제 계획도 data source를 읽으므로 검토된 릴리스 이미지, Storage 이미지, WAS 시크릿, 인증서처럼 조회 대상이 먼저 사라졌으면 삭제 계획이 실패할 수 있다.
 - bootstrap이 관리하는 상태 버킷과 잠금 테이블은 대상이 아니다.
