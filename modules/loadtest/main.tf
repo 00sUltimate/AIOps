@@ -18,10 +18,26 @@ variable "subnet_id" {
   type = string
 }
 
+variable "bundle" {
+  type    = object({ bucket = string, owner = string })
+  default = null
+
+  validation {
+    condition = var.bundle == null ? true : (
+      can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.bundle.bucket)) &&
+      can(regex("^[0-9]{12}$", var.bundle.owner))
+    )
+    error_message = "Expected a private k6 bucket name and 12-digit AWS account ID."
+  }
+}
+
 locals {
   host = "${var.name}-loadtest-bastion"
   bootstrap = replace(templatefile("${path.module}/bootstrap.sh.tftpl", {
     health_script = file("${path.module}/health.js")
+    bundle        = var.bundle
+    sync_script   = file("${path.module}/sync_bundle.py")
+    region        = var.region
   }), "\r\n", "\n")
 }
 
@@ -74,6 +90,21 @@ resource "aws_iam_role_policy" "session" {
   })
 }
 
+resource "aws_iam_role_policy" "bundle" {
+  count = var.bundle == null ? 0 : 1
+  role  = aws_iam_role.session.name
+  name  = "read-k6-bundle"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "s3:GetObject"
+      Resource  = "arn:aws:s3:::${var.bundle.bucket}/k6/current.tar.gz"
+      Condition = { StringEquals = { "s3:ResourceAccount" = var.bundle.owner } }
+    }]
+  })
+}
+
 resource "aws_iam_instance_profile" "host" {
   name = aws_iam_role.session.name
   role = aws_iam_role.session.name
@@ -107,7 +138,7 @@ resource "aws_instance" "host" {
     delete_on_termination = true
   }
 
-  depends_on = [aws_iam_role_policy.session, aws_vpc_security_group_egress_rule.web]
+  depends_on = [aws_iam_role_policy.session, aws_iam_role_policy.bundle, aws_vpc_security_group_egress_rule.web]
 
   lifecycle {
     ignore_changes = [ami]

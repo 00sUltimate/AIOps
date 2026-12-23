@@ -66,10 +66,37 @@ run "public_k6_host" {
       strcontains(aws_instance.host.user_data, "sha256sum --check") &&
       strcontains(aws_instance.host.user_data, "k6 inspect") &&
       strcontains(aws_instance.host.user_data, "/healthz") &&
+      length(aws_iam_role_policy.bundle) == 0 && !strcontains(aws_instance.host.user_data, "aiops-k6-sync") &&
       !strcontains(aws_instance.host.user_data, "k6 run") &&
       !strcontains(aws_instance.host.user_data, "\r") &&
       aws_instance.host.user_data_replace_on_change
     )
     error_message = "Allow only session permissions. Verify the k6 binary and inspect the script without starting traffic."
+  }
+}
+
+run "private_k6_bundle" {
+  command = plan
+  module {
+    source = "../modules/loadtest"
+  }
+  variables {
+    name      = "aiops"
+    region    = "ap-northeast-2"
+    vpc_id    = "vpc-0123456789abcdef0"
+    subnet_id = "subnet-0123456789abcdef0"
+    tags      = {}
+    bundle    = { bucket = "aiops-test-k6", owner = "123456789012" }
+  }
+  assert {
+    condition = (
+      one(jsondecode(aws_iam_role_policy.bundle[0].policy).Statement).Action == "s3:GetObject" &&
+      one(jsondecode(aws_iam_role_policy.bundle[0].policy).Statement).Resource == "arn:aws:s3:::aiops-test-k6/k6/current.tar.gz" &&
+      strcontains(aws_instance.host.user_data, "sync_bundle.py aiops-test-k6 123456789012 ap-northeast-2") &&
+      strcontains(aws_instance.host.user_data, "systemctl enable --now aiops-k6-sync.timer") &&
+      !strcontains(aws_instance.host.user_data, "k6 run") &&
+      length(base64encode(aws_instance.host.user_data)) <= 21844
+    )
+    error_message = "Sync the private bundle without starting tests or exceeding the EC2 user-data limit."
   }
 }

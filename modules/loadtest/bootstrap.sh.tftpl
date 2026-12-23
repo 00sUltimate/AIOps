@@ -30,4 +30,39 @@ ${health_script}
 K6_SCRIPT
 /usr/local/bin/k6 version | tee /dev/console | grep -F "k6 $version "
 /usr/local/bin/k6 inspect --env BASE_URL=http://127.0.0.1 /opt/aiops-loadtest/health.js >/dev/null
+%{ if bundle != null ~}
+phase=bundle
+cat > /opt/aiops-loadtest/sync_bundle.py <<'PYTHON'
+${sync_script}
+PYTHON
+cat > /etc/systemd/system/aiops-k6-sync.service <<'UNIT'
+[Unit]
+Description=Verify and activate the k6 test bundle
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/aiops-loadtest/sync_bundle.py ${bundle.bucket} ${bundle.owner} ${region}
+TimeoutStartSec=90
+LimitFSIZE=8M
+NoNewPrivileges=yes
+UNIT
+cat > /etc/systemd/system/aiops-k6-sync.timer <<'UNIT'
+[Unit]
+Description=Refresh k6 test scripts
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+for attempt in 1 2 3; do
+  if systemctl start aiops-k6-sync.service; then break; fi
+  sleep 10
+done
+test -r /opt/aiops-loadtest/current/scripts/run.sh
+systemctl enable --now aiops-k6-sync.timer
+%{ endif ~}
 mark READY

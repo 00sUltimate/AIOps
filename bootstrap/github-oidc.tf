@@ -27,20 +27,22 @@ locals {
     plan  = var.github_actions.plan_policy_arn
     apply = var.github_actions.apply_policy_arn
   }
-  repo_subject = try(var.github_actions.immutable_subject, true) ? "00sUltimate@366810753/AIOps@1495640911" : "00sUltimate/AIOps"
-  provider_arn = var.github_actions == null ? null : (
-    var.github_actions.create_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+  repo_subject    = try(var.github_actions.immutable_subject, true) ? "00sUltimate@366810753/AIOps@1495640911" : "00sUltimate/AIOps"
+  need_oidc       = var.github_actions != null || var.loadtest_bucket_name != null
+  create_provider = try(var.github_actions.create_provider, var.loadtest_create_provider)
+  provider_arn = !local.need_oidc ? null : (
+    local.create_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
   )
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
-  count          = try(var.github_actions.create_provider, false) ? 1 : 0
+  count          = local.need_oidc && local.create_provider ? 1 : 0
   url            = "https://${local.issuer}"
   client_id_list = ["sts.amazonaws.com"]
 }
 
 data "aws_iam_openid_connect_provider" "github" {
-  count = try(!var.github_actions.create_provider, false) ? 1 : 0
+  count = local.need_oidc && !local.create_provider ? 1 : 0
   url   = "https://${local.issuer}"
 
   lifecycle {
