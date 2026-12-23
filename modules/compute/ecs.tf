@@ -30,6 +30,7 @@ resource "aws_ecs_task_definition" "app" {
       [{ name = local.reviewed_was ? "SERVER_PORT" : "PORT", value = tostring(var.app_port) }],
       local.reviewed_was && var.was_db_url != null ? [{ name = "DB_URL", value = var.was_db_url }] : [],
       local.reviewed_was && var.was_db_direct_url != null ? [{ name = "DB_DIRECT_URL", value = var.was_db_direct_url }] : [],
+      local.reviewed_was && var.was_db_read_url != null ? [{ name = "DB_READ_URL", value = var.was_db_read_url }] : [],
       local.reviewed_was && var.was_redis_endpoint != null ? [
         { name = "REDIS_HOST", value = var.was_redis_endpoint.host },
         { name = "REDIS_PORT", value = tostring(var.was_redis_endpoint.port) }

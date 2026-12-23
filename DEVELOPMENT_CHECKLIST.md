@@ -51,6 +51,8 @@
 - [x] 기본 AZ의 Data private 서브넷에 PostgreSQL과 PgBouncer용 EC2를 정의하고 사설 접속 정보를 출력한다.
 - [x] PostgreSQL에 별도 암호화 EBS 볼륨을 연결하는 코드를 작성한다.
 - [x] Storage 활성화 전후의 배치와 EBS 암호화 설정을 로컬에서 검증한다.
+- [x] PostgreSQL 복제본 대기 노드, Nginx 읽기 포트, 코어의 노드 수 조정 권한을 코드로 작성하고 모의 테스트로 검증한다.
+- [ ] AWS에서 복제본을 0 → 1로 늘려 복제와 읽기 전환을 확인한다.
 - [ ] PostgreSQL·PgBouncer AMI와 관리 경로를 준비하고, 볼륨 마운트·인증·PgBouncer 경유 쓰기와 읽기를 확인한다.
 - [ ] Redis와 MongoDB의 접속 경로를 각각 구성한다.
 - [ ] WAS에서 각 데이터 저장소 연결을 확인하고 데이터 보존·복구 절차를 검증한다.

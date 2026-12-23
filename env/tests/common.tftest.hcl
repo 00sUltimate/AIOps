@@ -355,3 +355,67 @@ run "common_security_with_core" {
     error_message = "Every core connection must also be opened on the other endpoint."
   }
 }
+
+# 앱에서 Nginx로 가는 읽기 규칙은 nginx_exclusive에서도 남아야 한다.
+run "common_security_with_replicas" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name            = "aiops"
+    vpc_id          = "vpc-0123456789abcdef0"
+    redis_enabled   = true
+    nginx_enabled   = true
+    mongodb_enabled = true
+    nginx_exclusive = true
+    data_replicas   = ["postgres", "redis", "mongodb"]
+  }
+
+  assert {
+    condition = (
+      {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        if !contains([
+          "alb_to_app", "app_to_nginx_pgbouncer", "app_to_nginx_postgres", "app_to_nginx_redis",
+          "nginx_to_pgbouncer", "nginx_to_postgres", "nginx_to_redis", "pgbouncer_to_postgres",
+        ], name)
+        } == {
+        app_to_nginx_postgres_read = "${output.security_group_ids.app}->${output.security_group_ids.nginx}:tcp:5433-5433"
+        postgres_to_postgres       = "${output.security_group_ids.postgres}->${output.security_group_ids.postgres}:tcp:5432-5432"
+        redis_to_redis             = "${output.security_group_ids.redis}->${output.security_group_ids.redis}:tcp:6379-6379"
+        mongodb_to_mongodb         = "${output.security_group_ids.mongodb}->${output.security_group_ids.mongodb}:tcp:27017-27017"
+      } &&
+      {
+        for name, rule in aws_vpc_security_group_egress_rule.internal : name =>
+        "${rule.security_group_id}->${rule.referenced_security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+        } == {
+        for name, rule in aws_vpc_security_group_ingress_rule.internal : name =>
+        "${rule.referenced_security_group_id}->${rule.security_group_id}:${rule.ip_protocol}:${rule.from_port}-${rule.to_port}"
+      }
+    )
+    error_message = "Replicas must add only the connection to their primary, plus the PostgreSQL read port of Nginx, on both endpoints."
+  }
+}
+
+run "common_security_with_one_replica" {
+  module {
+    source = "../modules/common"
+  }
+
+  variables {
+    name            = "aiops"
+    vpc_id          = "vpc-0123456789abcdef0"
+    redis_enabled   = true
+    mongodb_enabled = true
+    data_replicas   = ["redis"]
+  }
+
+  assert {
+    condition = toset(output.internal_connections) == toset([
+      "alb_to_app", "app_to_pgbouncer", "app_to_postgres", "app_to_redis", "pgbouncer_to_postgres", "redis_to_redis",
+    ])
+    error_message = "A replica must open only the connections of its own tier."
+  }
+}

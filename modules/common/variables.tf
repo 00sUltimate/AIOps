@@ -62,6 +62,13 @@ variable "nginx_exclusive" {
   nullable    = false
 }
 
+variable "data_replicas" {
+  type        = set(string)
+  description = "Data tiers (postgres, redis, mongodb) whose replica node needs connections to its primary, plus app-to-Nginx 5433 for postgres"
+  default     = []
+  nullable    = false
+}
+
 variable "core_enabled" {
   type        = bool
   description = "Create the core security group, its web egress and its connections with the monitoring host and MongoDB"

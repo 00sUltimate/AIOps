@@ -24,6 +24,16 @@ locals {
     { for workload in keys(local.exporter_ports) : "monitoring_to_${workload}_node" => { source = "monitoring", destination = workload, port = 9100 } },
   )
 
+  # 복제본은 primary와 같은 보안 그룹을 쓰므로 그룹 안의 연결을 연다.
+  replica_connections = {
+    postgres = {
+      app_to_nginx_postgres_read = { source = "app", destination = "nginx", port = 5433 }
+      postgres_to_postgres       = { source = "postgres", destination = "postgres", port = 5432 }
+    }
+    redis   = { redis_to_redis = { source = "redis", destination = "redis", port = 6379 } }
+    mongodb = { mongodb_to_mongodb = { source = "mongodb", destination = "mongodb", port = 27017 } }
+  }
+
   # 각 연결은 출발지 egress와 목적지 ingress에 같은 포트를 적용한다.
   all_connections = merge(local.scrape_connections, {
     # Alertmanager 웹훅. 콘솔도 같은 포트지만 다른 곳에는 열지 않는다.
@@ -98,7 +108,7 @@ locals {
       destination = "redis"
       port        = 6379
     }
-  })
+  }, [for tier, connections in local.replica_connections : connections if contains(var.data_replicas, tier)]...)
   # nginx_exclusive면 앱에서 나가는 내부 연결은 Nginx로 가는 것만 남긴다.
   internal_connections = {
     for name, connection in local.all_connections : name => connection

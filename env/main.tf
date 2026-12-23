@@ -30,6 +30,13 @@ locals {
       args    = "--collector.diagnosticdata --collector.replicasetstatus"
       env     = { MONGODB_USER = "MONGO_MONITOR_USER", MONGODB_PASSWORD = "MONGO_MONITOR_PASSWORD" }
     }
+    # 복제본 대기 노드용이다. primary의 수집기는 modules/storage가 같은 값으로 띄운다.
+    postgres = {
+      image   = "quay.io/prometheuscommunity/postgres-exporter"
+      port    = 9187
+      options = "--env DATA_SOURCE_URI=127.0.0.1:5432/postgres?sslmode=disable --env DATA_SOURCE_USER=pgmonitor"
+      env     = { DATA_SOURCE_PASS = "MONITOR_DB_PASSWORD" }
+    }
   }
   host_exporters = {
     for host in ["redis", "nginx", "mongodb"] : host => {
@@ -68,6 +75,7 @@ module "compute" {
   was_secret_name              = var.was_secret_name
   was_db_url                   = module.storage.pgbouncer_endpoint == null ? null : "jdbc:postgresql://${coalesce(local.nginx_host, module.storage.pgbouncer_endpoint.host)}:${module.storage.pgbouncer_endpoint.port}/${var.was_db_name}"
   was_db_direct_url            = module.storage.postgres_endpoint == null ? null : "jdbc:postgresql://${coalesce(local.nginx_host, module.storage.postgres_endpoint.host)}:${module.storage.postgres_endpoint.port}/${var.was_db_name}"
+  was_db_read_url              = contains(var.data_replicas, "postgres") ? "jdbc:postgresql://${local.nginx_host}:5433/${var.was_db_name}" : null
   was_redis_endpoint           = length(module.redis) == 0 ? null : { host = coalesce(local.nginx_host, module.redis[0].private_ip), port = 6379 }
   was_https_enabled            = coalesce(var.was_https_enabled, var.was_release != null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
@@ -141,12 +149,15 @@ module "nginx" {
   security_group_id = module.common.security_group_ids.nginx
   instance_type     = "t3.micro"
   image             = { repository = "tripadvisor/nginx", digest = var.nginx_image_digest }
-  environment = {
-    PGBOUNCER_UPSTREAM = "${module.storage.pgbouncer_endpoint.host}:${module.storage.pgbouncer_endpoint.port}"
-    POSTGRES_UPSTREAM  = "${module.storage.postgres_endpoint.host}:${module.storage.postgres_endpoint.port}"
-    REDIS_UPSTREAM     = "${module.redis[0].private_ip}:6379"
-  }
-  ready_command   = "for port in 6432 5432 6379; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
+  environment = merge(
+    {
+      PGBOUNCER_UPSTREAM = "${module.storage.pgbouncer_endpoint.host}:${module.storage.pgbouncer_endpoint.port}"
+      POSTGRES_UPSTREAM  = "${module.storage.postgres_endpoint.host}:${module.storage.postgres_endpoint.port}"
+      REDIS_UPSTREAM     = "${module.redis[0].private_ip}:6379"
+    },
+    { for replica in module.postgres_replica : "POSTGRES_REPLICA_UPSTREAM" => "${replica.stable_ip}:5432" },
+  )
+  ready_command   = "for port in 6432 5432 6379${contains(var.data_replicas, "postgres") ? " 5433" : ""}; do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null || return 1; done"
   boot_generation = var.nginx_boot_generation
   exporters       = local.host_exporters["nginx"]
 }
@@ -234,4 +245,5 @@ module "common" {
   monitoring_enabled = var.observability_images != null
   core_enabled       = var.core_image_digest != null
   nginx_exclusive    = var.nginx_exclusive
+  data_replicas      = var.data_replicas
 }

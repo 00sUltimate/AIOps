@@ -4,6 +4,12 @@ locals {
     url    = var.core_image_digest == null ? var.alertmanager_webhook_url : "http://${module.core[0].stable_ip}:8080/internal/v1/alerts"
     secret = var.core_image_digest == null ? var.alertmanager_webhook_secret : { name = var.core_secret_name, key = "AIOPS_WEBHOOK_TOKEN" }
   }
+  # 코어가 대수를 조정할 수 있는 복제본 대기 노드 그룹이다. 계층 이름은 코어의 환경 변수 이름에 들어간다.
+  data_replica_asg_names = {
+    for tier, name in {
+      postgres = one(module.postgres_replica[*].asg_name)
+    } : tier => name if name != null
+  }
 }
 
 # 코어는 MongoDB가 없으면 종료하므로 준비된 뒤에 나오는 private_ip를 쓴다.
@@ -32,6 +38,8 @@ module "core" {
       AIOPS_ECS_SERVICE      = module.compute.was_service.service
       AIOPS_TARGET_GROUP_ARN = module.compute.target_group_arn
     },
+    length(local.data_replica_asg_names) == 0 ? {} : { AIOPS_ASG_NAMES = join(",", values(local.data_replica_asg_names)) },
+    { for tier, name in local.data_replica_asg_names : "AIOPS_${upper(tier)}_ASG_NAME" => name },
     var.core_llm == null ? {} : {
       AIOPS_LLM_BASE_URL = var.core_llm.base_url
       AIOPS_LLM_MODEL    = var.core_llm.model
@@ -53,7 +61,7 @@ data "aws_partition" "current" {
   count = var.core_image_digest == null ? 0 : 1
 }
 
-# 조치는 WAS 서비스 하나로 한정한다. ASG 조정과 재부팅 권한은 주지 않는다.
+# 조치는 WAS 서비스 하나와 복제본 대기 노드 그룹의 대수로 한정한다. 재부팅 권한은 주지 않는다.
 resource "aws_iam_role_policy" "core_actions" {
   count = var.core_image_digest == null ? 0 : 1
 
@@ -86,6 +94,18 @@ resource "aws_iam_role_policy" "core_actions" {
           }
         },
       ]]),
+      flatten([for names in [values(local.data_replica_asg_names)] : [
+        # DescribeAutoScalingGroups 는 리소스 수준 제한을 지원하지 않는다.
+        { Effect = "Allow", Action = "autoscaling:DescribeAutoScalingGroups", Resource = "*" },
+        {
+          Effect = "Allow"
+          Action = "autoscaling:SetDesiredCapacity"
+          Resource = [
+            for name in names :
+            "arn:${data.aws_partition.current[0].partition}:autoscaling:${var.region}:${var.aws_account_id}:autoScalingGroup:*:autoScalingGroupName/${name}"
+          ]
+        },
+      ] if length(names) > 0]),
     )
   })
 }
