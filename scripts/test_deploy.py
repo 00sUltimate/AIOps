@@ -121,6 +121,31 @@ class ReviewTests(unittest.TestCase):
         self.assertIn(line, output)
         self.assertNotIn("apply", [c[0] for c in calls])
 
+    def test_rejects_undeclared_inputs(self):
+        config = dict(json.loads(self.tfvars), observability_enabled="fake-secret-1", redis_image_digset="fake-secret-2")
+        for mode in ("plan", "apply"):
+            with self.subTest(mode):
+                output, calls, error = self.run_main(mode, self.digest, {"TFVARS_JSON": json.dumps(config)})
+                self.assertEqual(str(error), "TFVARS_JSON has keys not declared in env/*.tf: "
+                                             "['observability_enabled', 'redis_image_digset']")
+                self.assertEqual(calls, [])
+                # public 로그라 키 이름만 남고 값은 남지 않아야 한다.
+                self.assertNotIn("fake-secret", output)
+
+    def test_accepts_inputs_declared_in_any_env_file(self):
+        # variables.tf 밖의 선언을 놓치면 정상 입력이 거부된다.
+        config = dict(json.loads(self.tfvars), mongodb_ha=None, postgres_ha=None, redis_ha=None)
+        _, calls, error = self.run_main("plan", "", {"TFVARS_JSON": json.dumps(config)})
+        self.assertIsNone(error)
+        self.assertIn("plan", [c[0] for c in calls])
+
+    def test_commented_declaration_does_not_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "a.tf").write_text(
+                'variable "live" {}\n# variable "hash" {}\n// variable "slash" {}\n'
+                'variable "multi" {\n  description = "variable \\"quoted\\""\n}\n', encoding="utf-8")
+            self.assertEqual(deploy.declared_variables(directory), {"live", "multi"})
+
     def test_destroy_plan(self):
         for extra, destroy in [({}, False), ({"DESTROY": ""}, False), ({"DESTROY": "false"}, False),
                                ({"DESTROY": "true"}, True)]:
