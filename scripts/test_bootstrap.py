@@ -98,6 +98,14 @@ class StateTests(Base):
 
 
 class InputTests(unittest.TestCase):
+    def test_separate_loadtest_bucket(self):
+        inputs = {"loadtest_bucket_name": "k6-bucket", "loadtest_create_provider": True}
+        self.assertEqual(bootstrap.inputs(inputs, ACCOUNT, "state", "table")["loadtest_bucket_name"], "k6-bucket")
+        for invalid in ({"loadtest_bucket_name": "state"}, {"loadtest_create_provider": True},
+                        {"loadtest_create_provider": "false"}):
+            with self.assertRaises(SystemExit):
+                bootstrap.inputs(invalid, ACCOUNT, "state", "table")
+
     def test_variables_are_the_only_source(self):
         merged = bootstrap.inputs({"state_bucket_name": "b", "tags": {"a": "b"}}, ACCOUNT, "b", "t")
         self.assertEqual(merged, {"region": "ap-northeast-2", "state_bucket_name": "b",

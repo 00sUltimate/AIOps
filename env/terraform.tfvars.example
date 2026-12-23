@@ -5,6 +5,8 @@ name           = "aiops"
 
 network_vpc_cidr = "10.42.0.0/16"
 # 부하 테스트 기간에만 활성화한다. EC2, 공인 IPv4와 EBS 비용이 발생한다.
+# bootstrap과 동일한 전용 버킷. 최초 게시 후 활성화한다.
+# loadtest_bucket_name = "aiops-k6-change-me"
 loadtest_enabled = false
 
 # 고정할 경우 배포 리전의 AZ ID 두 개를 지정한다.

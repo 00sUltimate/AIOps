@@ -15,8 +15,39 @@ run "disabled_by_default" {
   command = plan
 
   assert {
-    condition     = length(aws_iam_role.github) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(data.aws_iam_openid_connect_provider.github) == 0
+    condition     = length(aws_iam_role.github) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(data.aws_iam_openid_connect_provider.github) == 0 && length(aws_s3_bucket.loadtest) == 0 && length(aws_iam_role.loadtest_publish) == 0
     error_message = "GitHub integration must be opt-in."
+  }
+}
+
+run "loadtest_only" {
+  command = plan
+  variables {
+    loadtest_bucket_name = "aiops-test-k6"
+  }
+  assert {
+    condition = (
+      length(aws_iam_role.github) == 0 &&
+      aws_s3_bucket_public_access_block.loadtest[0].block_public_policy &&
+      aws_s3_bucket_public_access_block.loadtest[0].restrict_public_buckets &&
+      one(aws_s3_bucket_versioning.loadtest[0].versioning_configuration).status == "Enabled" &&
+      one(jsondecode(aws_iam_role.loadtest_publish[0].assume_role_policy).Statement).Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:00sUltimate@366810753/AIOps-LoadTest@1507913001:ref:refs/heads/main" &&
+      one(jsondecode(aws_iam_role_policy.loadtest_publish[0].policy).Statement).Action == "s3:PutObject" &&
+      one(jsondecode(aws_iam_role_policy.loadtest_publish[0].policy).Statement).Resource == "arn:aws:s3:::aiops-test-k6/k6/current.tar.gz"
+    )
+    error_message = "Only the LoadTest main branch should publish the bundle without enabling Terraform roles."
+  }
+}
+
+run "standalone_provider" {
+  command = plan
+  variables {
+    loadtest_bucket_name     = "aiops-test-k6"
+    loadtest_create_provider = true
+  }
+  assert {
+    condition     = length(aws_iam_openid_connect_provider.github) == 1 && length(data.aws_iam_openid_connect_provider.github) == 0
+    error_message = "Create one provider only when requested."
   }
 }
 

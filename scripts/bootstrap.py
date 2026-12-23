@@ -14,7 +14,8 @@ REGION = "ap-northeast-2"
 KEY = "bootstrap/terraform.tfstate"
 OVERRIDE = Path("bootstrap/backend_override.tf")
 LOCAL_STATE = Path("bootstrap/terraform.tfstate")
-INPUTS = {"region", "state_bucket_name", "lock_table_name", "tags", "github_actions"}
+INPUTS = {"region", "state_bucket_name", "lock_table_name", "tags", "github_actions",
+          "loadtest_bucket_name", "loadtest_create_provider"}
 # bootstrap/variables.tf 의 github_actions object 속성. Terraform 은 모르는 속성을 조용히 버린다.
 GITHUB_INPUTS = {"account_id", "plan_policy_arn", "apply_policy_arn", "create_provider", "immutable_subject"}
 MIGRATE_ATTEMPTS = 3
@@ -45,6 +46,12 @@ def inputs(config, account, bucket, table):
             raise SystemExit(f"{name} in BOOTSTRAP_TFVARS_JSON differs from the repository Variables.")
     if github is not None and github.get("account_id") != account:
         raise SystemExit("github_actions.account_id must match PROJECT_ACCOUNT.")
+    if config.get("loadtest_bucket_name") == bucket:
+        raise SystemExit("Use a separate bucket for k6 bundles.")
+    if not isinstance(config.get("loadtest_create_provider", False), bool):
+        raise SystemExit("loadtest_create_provider must be a boolean.")
+    if config.get("loadtest_create_provider") and (not config.get("loadtest_bucket_name") or github is not None):
+        raise SystemExit("Use loadtest_create_provider only for standalone k6 OIDC setup.")
     return {**config, **fixed}
 
 
