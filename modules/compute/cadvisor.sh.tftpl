@@ -1,0 +1,24 @@
+# 수집기 몫은 ECS가 태스크에 쓰지 않게 뺀다.
+echo 'ECS_RESERVED_MEMORY=128' >> /etc/ecs/ecs.config
+
+# pull 실패가 호스트의 클러스터 등록을 막지 않게 유닛이 받고 재시도한다. 이 스크립트 뒤에 뜨는 유닛과 엉키지 않게 기다리지 않는다.
+cat >/etc/systemd/system/aiops-${name}-exporter.service <<'UNIT'
+[Unit]
+Description=${name} exporter container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f ${name}-exporter
+ExecStart=/usr/bin/docker run --rm --name ${name}-exporter --network host --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges ${run}
+ExecStop=/usr/bin/docker stop ${name}-exporter
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now --no-block aiops-${name}-exporter.service

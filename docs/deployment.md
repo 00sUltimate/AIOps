@@ -252,7 +252,7 @@ Redis · Nginx · MongoDB EC2의 수집기는 `TFVARS_JSON`의 `host_exporter_im
   - 두 경우 모두 바뀐 주소가 Nginx EC2(켠 경우)의 교체와 WAS 작업 정의의 교체로 이어진다(위 표).
   - `node`만 켰으면 `MetricsRole` · `MetricsTargets` 태그만 추가된다. 계획에서 두 Storage EC2가 교체가 아니라 제자리 변경(`~`)인지 확인한다.
 
-컨테이너별 CPU · 메모리는 `TFVARS_JSON`의 `cadvisor_image_digest`에 `gcr.io/cadvisor/cadvisor:v0.55.1`의 다이제스트를 넣으면 cAdvisor(`9101`)로 수집한다. 대상은 PostgreSQL · PgBouncer · Redis · Nginx · MongoDB(복제본 포함) · 코어 · 모니터링 EC2다. 넣거나 바꾸거나 빼면 **이 EC2가 모두 교체**되어 WAS가 DB · Redis를 잃고 모니터링의 지표 기록이 사라지므로 적용 시점을 정해 둔다. 이 값을 넣지 않아도, 대상 발견 스크립트가 바뀐 이 버전을 처음 적용할 때 모니터링 EC2는 한 번 교체된다.
+컨테이너별 CPU · 메모리는 `TFVARS_JSON`의 `cadvisor_image_digest`에 `gcr.io/cadvisor/cadvisor:v0.55.1`의 다이제스트를 넣으면 cAdvisor(`9101`)로 수집한다. 대상은 PostgreSQL · PgBouncer · Redis · Nginx · MongoDB(복제본 포함) · 코어 · 모니터링 EC2다. 넣거나 바꾸거나 빼면 **이 EC2가 모두 교체**되어 WAS가 DB · Redis를 잃고 모니터링의 지표 기록이 사라지므로 적용 시점을 정해 둔다. 이 값을 넣지 않아도, 대상 발견 스크립트가 바뀐 이 버전을 처음 적용할 때 모니터링 EC2는 한 번 교체된다. WAS의 ECS 호스트(두 호스트 그룹)도 대상이며 태스크 몫에서 128MiB를 뺀다. ECS 호스트는 launch template만 바뀌고 떠 있는 호스트는 교체되지 않으므로, `primary` 호스트는 운영자가 직접 교체해야 수집기가 뜬다.
 
 ## 변경 계획과 적용
 

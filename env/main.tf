@@ -90,6 +90,9 @@ module "compute" {
   was_https_enabled            = coalesce(var.was_https_enabled, var.was_release != null)
   existing_ecr_repository_name = var.existing_ecr_repository_name
   app_health_path              = var.app_health_path
+  cadvisor                     = local.cadvisor
+  # 조건은 module.common의 monitoring_enabled와 같다.
+  monitoring_security_group_ids = var.observability_images == null ? [] : [module.common.security_group_ids.monitoring]
 }
 
 module "web" {
