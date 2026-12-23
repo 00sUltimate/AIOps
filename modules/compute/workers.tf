@@ -35,11 +35,18 @@ resource "aws_vpc_security_group_egress_rule" "ecs_host_https" {
 }
 
 resource "aws_launch_template" "ecs_host" {
-  count = local.deploy_app ? 1 : 0
+  for_each = local.deploy_app ? local.worker_groups : {}
 
-  name_prefix   = "${var.name}-ecs-"
+  name_prefix   = "${var.name}-ecs-${each.key}-"
   image_id      = data.aws_ssm_parameter.ecs_ami[0].value
   instance_type = "t3.small"
+
+  dynamic "instance_market_options" {
+    for_each = each.value.elastic ? [1] : []
+    content {
+      market_type = "spot"
+    }
+  }
 
   iam_instance_profile {
     name = var.app_instance_profile_name
@@ -73,16 +80,19 @@ resource "aws_launch_template" "ecs_host" {
 }
 
 locals {
+  # elastic 그룹만 스팟이고 ECS 가 대수를 조절한다.
   worker_groups = {
     primary = {
       subnet_id = var.primary_app_subnet_id
-      initial   = 1
+      minimum   = 1
       maximum   = 1
+      elastic   = false
     }
     scale-out = {
       subnet_id = var.scale_out_app_subnet_id
-      initial   = 1
-      maximum   = 2
+      minimum   = 0
+      maximum   = 3
+      elastic   = true
     }
   }
 }
@@ -90,14 +100,52 @@ locals {
 resource "aws_autoscaling_group" "ecs" {
   for_each = local.deploy_app ? local.worker_groups : {}
 
-  name                = "${var.name}-ecs-${each.key}"
-  min_size            = each.value.initial
-  desired_capacity    = each.value.initial
-  max_size            = each.value.maximum
-  vpc_zone_identifier = [each.value.subnet_id]
+  # desired_capacity 는 적지 않는다. 적으면 적용할 때마다 ECS 가 늘린 호스트를 되돌린다.
+  name                  = "${var.name}-ecs-${each.key}"
+  min_size              = each.value.minimum
+  max_size              = each.value.maximum
+  vpc_zone_identifier   = [each.value.subnet_id]
+  protect_from_scale_in = each.value.elastic
+
+  # capacity provider 연결 전에 등록된 호스트에는 태스크가 놓이지 않을 수 있어, 호스트 기동을 기다리지 않고 바로 연결한다.
+  wait_for_capacity_timeout = "0"
 
   launch_template {
-    id      = aws_launch_template.ecs_host[0].id
-    version = tostring(aws_launch_template.ecs_host[0].latest_version)
+    id      = aws_launch_template.ecs_host[each.key].id
+    version = tostring(aws_launch_template.ecs_host[each.key].latest_version)
   }
+
+  # ECS 가 붙이는 태그다. 여기 없으면 다음 적용이 지워 관리형 스케일링이 멈춘다.
+  tag {
+    key                 = "AmazonECSManaged"
+    value               = "true"
+    propagate_at_launch = true
+  }
+}
+
+resource "aws_ecs_capacity_provider" "ecs" {
+  for_each = aws_autoscaling_group.ecs
+
+  name = "${var.name}-was-${each.key}"
+
+  auto_scaling_group_provider {
+    auto_scaling_group_arn         = each.value.arn
+    managed_draining               = "ENABLED"
+    managed_termination_protection = local.worker_groups[each.key].elastic ? "ENABLED" : "DISABLED"
+
+    managed_scaling {
+      status = local.worker_groups[each.key].elastic ? "ENABLED" : "DISABLED"
+      # 생략하면 provider 가 0 을 보내 AWS 기본값 (300초) 이 적용되지 않는다.
+      instance_warmup_period = 300
+    }
+  }
+
+  tags = var.tags
+}
+
+resource "aws_ecs_cluster_capacity_providers" "app" {
+  count = local.deploy_app ? 1 : 0
+
+  cluster_name       = aws_ecs_cluster.app[0].name
+  capacity_providers = values(aws_ecs_capacity_provider.ecs)[*].name
 }
